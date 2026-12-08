@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -98,7 +98,7 @@ class Editor:Form {
         var extra=new Panel{Visible=false};Put(side,extra,15,329,183,600);
         for(int i=0;i<palette.Length;i++){
             Shape k=palette[i];
-            var button=ButtonFor(Style.Bilingual(k),()=>{board.Add(k);board.Focus();},166,Light,Style.Ink,"Şemaya ekle");
+            var button=ButtonFor(Style.Bilingual(k),()=>{board.Add(k);if(Engine.HasRule(k))EditLabel();board.Focus();},166,Light,Style.Ink,"Şemaya ekle");
             button.Image=Glyph(k);button.ImageAlign=ContentAlignment.MiddleLeft;button.TextAlign=ContentAlignment.MiddleLeft;
             button.TextImageRelation=TextImageRelation.ImageBeforeText;button.Padding=new Padding(7,0,0,0);
             if(i<5)Put(side,button,15,48+i*48,183,45);else Put(extra,button,0,(i-5)*48,183,45);
@@ -335,8 +335,9 @@ class Editor:Form {
             if(presets){
                 int picked;decimal number;string variableName;
                 bool matched=Engine.MatchPreset(b.Kind,b.Rule??"",b.Label??"",out picked,out number,out variableName);
+                if(matched && (number < -1000000m || number > 1000000m || Decimal.Round(number,3)!=number))matched=false;
                 var list=Engine.Presets(b.Kind);
-                bool asksValue=b.Kind==Shape.Display;
+                bool asksValue=true;
 
                 Put(d,Caption("Kutuda ne yazsın?",13,true,Style.Muted),15,10,300,18);
                 Put(d,input,15,30,404,46);
@@ -345,11 +346,11 @@ class Editor:Form {
                 foreach(var p in list)presetBox.Items.Add(p.Name);
                 presetBox.SelectedIndex=matched?picked:0;
                 var variable=new TextBox{Text=matched?variableName:Engine.GuessVariable(b.Kind,b.Rule??""),Font=Style.Font(13)};
-                var amount=new NumericUpDown{Minimum=-1000000,Maximum=1000000,DecimalPlaces=0,Font=Style.Font(15),
+                var amount=new NumericUpDown{Minimum=-1000000,Maximum=1000000,DecimalPlaces=3,Font=Style.Font(15),
                     Value=matched?Math.Max(-1000000m,Math.Min(1000000m,number)):list[0].Default};
 
                 int top=90;
-                var valueCap=Caption("Hangi değeri yazayım?",13,true,Style.Muted);
+                var valueCap=Caption("Hangi sayı veya değişken? (ör. 5 ya da sayi)",13,true,Style.Muted);
                 if(asksValue){
                     Put(d,valueCap,15,top,404,18);Put(d,variable,15,top+20,220,27);
                     top+=54;
@@ -365,7 +366,7 @@ class Editor:Form {
                 var preview=new Panel{BackColor=Color.FromArgb(240,246,244),BorderStyle=BorderStyle.FixedSingle};
                 preview.Controls.Add(big);preview.Controls.Add(small);
                 big.SetBounds(12,9,376,24);small.SetBounds(12,35,376,22);
-                var advanced=new CheckBox{Text="Kendim yazacağım",Font=Style.Font(12),ForeColor=Style.Muted};
+                var advanced=new CheckBox{Checked=!matched && !String.IsNullOrWhiteSpace(b.Rule),Text="Kendim yazacağım",Font=Style.Font(12),ForeColor=Style.Muted};
                 var hint=Caption("",12,false,Style.Muted);
                 formula.Multiline=true;
 
@@ -391,14 +392,15 @@ class Editor:Form {
                     amountShown=!adv && p.UsesNumber;
                     amount.Visible=amountCap.Visible=amountShown;
                     valueCap.Visible=variable.Visible=asksValue && !adv;
-                    generated=adv?formula.Text.Trim():Engine.Generate(p,variable.Text,amount.Value,b.Label);
-                    formula.Visible=adv;preview.Visible=!adv;hint.Visible=adv;
+                    ok.Enabled=adv || !(p.UsesNumber && amount.Value==0 && (p.Format.Contains("/ {n}") || p.Format.Contains("% {n}")));
+                    generated=adv?formula.Text.Trim():Engine.Generate(p,variable.Text,amount.Value,input.Text);
+                    if(!adv)formula.Text=generated;formula.Visible=adv;preview.Visible=!adv;hint.Visible=adv;
                     big.Text=adv?"Kendi kuralın":Engine.Sentence(p,amount.Value);
-                    small.Text=adv?"":Engine.Preview(b.Kind,generated,7m);
+                    small.Text=!ok.Enabled?"Bölen sıfır olamaz. Başka bir sayı seç.":adv?"":Engine.Preview(b.Kind,generated,7m);
                     hint.Text=adv?Engine.Help(b.Kind):"";
                     place();
                 };
-                presetBox.SelectedIndexChanged+=(s,e)=>sync();
+                input.TextChanged+=(s,e)=>sync();presetBox.SelectedIndexChanged+=(s,e)=>sync();
                 variable.TextChanged+=(s,e)=>sync();
                 amount.ValueChanged+=(s,e)=>sync();
                 advanced.CheckedChanged+=(s,e)=>sync();
@@ -424,7 +426,8 @@ class Editor:Form {
             if(d.ShowDialog(this)==DialogResult.OK){
                 string value=input.Text;
                 string newRule=presets?generated:formula.Text.Trim();
-                bool changed=input.Text!=old || (delay && seconds.Value!=b.DelaySeconds) || (varName && outputMode.Checked!=b.DataOutput) || (b!=null && !delay && newRule!=(b.Rule??""));
+                if(presets && input.Text==old && (old==Style.Bilingual(b.Kind) || old==b.Rule))value=newRule;
+                bool changed=value!=old || (delay && seconds.Value!=b.DelaySeconds) || (varName && outputMode.Checked!=b.DataOutput) || (b!=null && !delay && newRule!=(b.Rule??""));
                 if(changed)board.Modify(delegate{
                     if(b!=null){b.Label=value;if(delay)b.DelaySeconds=seconds.Value;else if(rule)b.Rule=newRule;if(varName)b.DataOutput=outputMode.Checked;}
                     else edge.Label=value;
