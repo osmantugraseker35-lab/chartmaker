@@ -30,8 +30,4 @@ $srcs="Model.cs","Engine.cs","Layout.cs","Svg.cs","Board.cs","Runner.cs","App.cs
 - `Svg.cs` — SVG dışa aktarma
 - `Runner.cs` — Çalıştırma penceresi
 
-## EXE
 
-Masaüstünde: `C:\Users\osman\Desktop\ChartMakerOsman.exe` (122 KB)
-
-absolute potato to Sam.
