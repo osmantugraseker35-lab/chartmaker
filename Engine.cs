@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -67,7 +67,6 @@ class Engine {
         else throw new FormatException("Başlangıç için tek bir giriş şekli belirle. Başlangıç şekline gelen ok olmamalı.");
     }
     public bool Input {get{return Current.Kind==Shape.ManualInput || (Current.Kind==Shape.Data && !Current.DataOutput);}}
-    public bool Choice {get{return Current.Kind==Shape.Decision && String.IsNullOrWhiteSpace(Current.Rule);}}
     public static bool HasRule(Shape k){return k==Shape.Decision||k==Shape.Process||k==Shape.Preparation||k==Shape.Data||k==Shape.ManualInput||k==Shape.Display;}
     public static string RuleTitle(Shape k){
         if(k==Shape.Decision)return "Karar koşulu";
@@ -76,7 +75,7 @@ class Engine {
         return "Hesaplama";
     }
     public static string Help(Shape k){
-        if(k==Shape.Decision)return "Örnek: sayi % 2 == 0. Okları Evet ve Hayır olarak etiketle. Boş bırakırsan seçim sana sorulur.";
+        if(k==Shape.Decision)return "Örnek: sayi % 2 == 0. Okları Evet ve Hayır olarak etiketle. Program koşulu hesaplayıp doğru oku seçer.";
         if(k==Shape.Data||k==Shape.ManualInput)return "Örnek: puan. Boş bırakırsan girilen sayı, sayi değişkenine kaydedilir.";
         if(k==Shape.Display)return "Örnek: Sonuç = {toplam} ya da Sonuç = {sayi} * 2. Boş bırakırsan şeklin üzerindeki metin gösterilir.";
         return "Örnek: toplam = sayi * 2 + 1. Boş bırakırsan bu adım doğrudan sonraki şekle geçer.";
@@ -122,6 +121,7 @@ class Engine {
             if(b.Kind==Shape.Decision){
                 if(exits.Count!=2)list.Add(new Issue(b,"Karardan tam iki ok çıkmalı. Biri Evet, diğeri Hayır."));
                 else if(!exits.Any(e=>IsYes(e.Label))||!exits.Any(e=>IsNo(e.Label)))list.Add(new Issue(b,"Okları 'Evet' ve 'Hayır' olarak etiketle."));
+                if(rule.Length==0 && !Regex.IsMatch(b.Label??"", @"[<>=!]"))list.Add(new Issue(b,"Karara çift tıklayıp bir koşul seç."));
                 if(rule.Length>0 && !Regex.IsMatch(rule,@"(==|!=|>=|<=|>|<|=)"))list.Add(new Issue(b,"Karar koşulunda karşılaştırma yok. Örnek: sayı % 2 == 0"));
             }else if(exits.Count>1)list.Add(new Issue(b,"Bu şekilden birden fazla ok çıkıyor. Dallanma için Karar ekle."));
             if((b.Kind==Shape.Process||b.Kind==Shape.Preparation) && rule.Length>0 && rule.IndexOf('=')<1){
@@ -156,20 +156,20 @@ class Engine {
             new Preset("Sayı sınırın üstündeyse","{v} > {n}",10,true,"Sayı {n} değerinin üstündeyse Evet."),
             new Preset("Sayı sınıra eşitse","{v} == {n}",0,true,"Sayı {n} değerine eşitse Evet."),
             new Preset("Sayı çiftse","{v} % 2 == 0",0,false,"Sayı çiftse Evet."),
-            new Preset("Sayı tekse","{v} % 2 == 1",0,false,"Sayı tekse Evet."),
+            new Preset("Sayı tekse","{v} % 2 != 0",0,false,"Sayı tekse Evet."),
             new Preset("Sayı sınıra bölünüyorsa","{v} % {n} == 0",3,true,"Sayı {n} değerine kalansız bölünüyorsa Evet.")
         };
         if(kind==Shape.Display)return new[]{
-            new Preset("Değeri yaz","{v}",0,false,"Değeri olduğu gibi yaz."),
-            new Preset("Etiketle birlikte yaz","{L} = {v}",0,false,"Etiketi ve değeri birlikte yaz."),
-            new Preset("İki katını yaz","{v} * 2",0,false,"Değerin iki katını yaz."),
-            new Preset("Sayıyla çarpıp yaz","{v} * {n}",2,true,"Değeri {n} ile çarpıp yaz.")
+            new Preset("Değeri yaz","{{v}}",0,false,"Değeri olduğu gibi yaz."),
+            new Preset("Etiketle birlikte yaz","{L} = {{v}}",0,false,"Etiketi ve değeri birlikte yaz."),
+            new Preset("İki katını yaz","{{v} * 2}",0,false,"Değerin iki katını yaz."),
+            new Preset("Sayıyla çarpıp yaz","{{v} * {n}}",2,true,"Değeri {n} ile çarpıp yaz.")
         };
         return new[]{
-            new Preset("Sayı kadar artır","{v} = {v} + {n}",1,true,"Sayı {n} kadar artacak."),
-            new Preset("Sayı kadar azalt","{v} = {v} - {n}",1,true,"Sayı {n} kadar azalacak."),
-            new Preset("Sayıyla çarp","{v} = {v} * {n}",2,true,"Sayı {n} ile çarpılacak."),
-            new Preset("Sayıya böl","{v} = {v} / {n}",2,true,"Sayı {n} ile bölünecek."),
+            new Preset("Toplama (+)","{v} = {v} + {n}",1,true,"Sayı {n} kadar artacak."),
+            new Preset("Çıkarma (−)","{v} = {v} - {n}",1,true,"Sayı {n} kadar azalacak."),
+            new Preset("Çarpma (×)","{v} = {v} * {n}",2,true,"Sayı {n} ile çarpılacak."),
+            new Preset("Bölme (÷)","{v} = {v} / {n}",2,true,"Sayı {n} ile bölünecek."),
             new Preset("Sayıya eşitle","{v} = {n}",0,true,"Sayı {n} olacak."),
             new Preset("İkiye katla","{v} = {v} * 2",0,false,"Sayı iki katına çıkacak."),
             new Preset("Karesini al","{v} = {v} * {v}",0,false,"Sayının karesi alınacak."),
@@ -199,11 +199,15 @@ class Engine {
     }
     public static string Generate(Preset p,string variable,decimal number,string label){
         string v=String.IsNullOrWhiteSpace(variable)?"sonuç":variable.Trim();
-        return p.Format.Replace("{v}",v).Replace("{n}",Number(number)).Replace("{L}",FirstLine(label));
+        string format=p.Format;
+        decimal literal;
+        if(ReadNumber(v,out literal) && format.StartsWith("{v} = ",StringComparison.Ordinal))format="sayi = "+format.Substring(6);
+        return format.Replace("{v}",v).Replace("{n}",Number(number)).Replace("{L}",FirstLine(label));
     }
     public static string GuessVariable(Shape kind,string rule){
         string r=(rule??"").Trim();Match m;
         if(kind==Shape.Display){m=Regex.Match(r,@"\{\s*([\p{L}_][\p{L}\p{Nd}_]*)");if(m.Success)return m.Groups[1].Value;}
+        m=Regex.Match(r,@"^(?:sayi\s*=\s*)?([-+]?\d+(?:[.,]\d+)?)\s*(?:[+*/%<>-]|==)");if(m.Success)return m.Groups[1].Value;
         m=Regex.Match(r,@"^([\p{L}_][\p{L}\p{Nd}_]*)\s*=");if(m.Success)return m.Groups[1].Value;
         m=Regex.Match(r,@"([\p{L}_][\p{L}\p{Nd}_]*)");if(m.Success)return m.Groups[1].Value;
         return "sayi";
@@ -214,7 +218,7 @@ class Engine {
         var list=Presets(kind);
         for(int i=0;i<list.Length;i++){
             if(list[i].UsesNumber){
-                for(int n=0;n<=100;n++)if(Generate(list[i],variable,n,label)==target){index=i;number=n;return true;}
+                foreach(Match token in Regex.Matches(target,@"[-+]?\d+(?:[.,]\d+)?")){decimal n;if(ReadNumber(token.Value,out n) && Generate(list[i],variable,n,label)==target){index=i;number=n;return true;}}
             }else if(Generate(list[i],variable,0,label)==target){index=i;number=0;return true;}
         }
         return false;
@@ -231,7 +235,7 @@ class Engine {
         catch(FormatException){return text;}
         catch(OverflowException){return text;}
     }
-    public string Step(string input,bool? choice){
+    public string Step(string input){
         if(Finished)return "";if(Steps>=1000)throw new FormatException("1.000 adım sınırına ulaşıldı. Döngünün bitiş koşulunu kontrol et.");
         Box node=Current;var exits=Model.Edges.Where(e=>e.From==node.Id).ToList();string log=node.Label;
         if(node.Kind==Shape.End && exits.Count>0)throw new FormatException(Name(node)+": Bitiş şeklinden çıkan oku kaldır.");
@@ -242,8 +246,8 @@ class Engine {
             var yes=exits.Where(e=>(String.Equals(e.Label.Trim(),"Evet",StringComparison.OrdinalIgnoreCase) || String.Equals(e.Label.Trim(),"Yes",StringComparison.OrdinalIgnoreCase))).ToList();
             var no=exits.Where(e=>String.Compare(e.Label.Trim(),"Hayır",true,Turkish)==0 || String.Equals(e.Label.Trim(),"Hayir",StringComparison.OrdinalIgnoreCase) || String.Equals(e.Label.Trim(),"No",StringComparison.OrdinalIgnoreCase)).ToList();
             if(exits.Count!=2 || yes.Count!=1 || no.Count!=1)throw new FormatException("Karardan iki ok çıkmalı. Birine Evet, diğerine Hayır yaz.");
-            if(Choice && !choice.HasValue)throw new FormatException("Evet veya Hayır seç.");
-            bool result=Choice?choice.Value:Arithmetic.Compare(rule,Variables);next=result?yes[0]:no[0];log+=" → "+next.Label;
+            if(rule.Length==0)rule=node.Label??"";
+            bool result=Arithmetic.Compare(rule,Variables);next=result?yes[0]:no[0];log+=" → "+next.Label;
         }else{
             if(exits.Count>1)throw new FormatException("Bu şekilden birden fazla ok çıkıyor. Dallanma için karar şekli ekle.");
             next=exits.FirstOrDefault();
