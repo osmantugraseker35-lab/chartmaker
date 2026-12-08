@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -48,7 +48,12 @@ public class Chart {
         Box b = new Box { Kind = s, X = x, Y = y, Label = label, Rule = "" };
         Boxes.Add(b); return b;
     }
-    public Box Add(Shape s, float x, float y) { return Add(s, x, y, Style.Bilingual(s)); }
+    public Box Add(Shape s, float x, float y) { var b=Add(s,x,y,Style.Bilingual(s));
+        if(s==Shape.Process)b.Label=b.Rule="sayi = 5 + 2";
+        if(s==Shape.Preparation)b.Label=b.Rule="sayi = 5";
+        if(s==Shape.Decision)b.Label=b.Rule="sayi > 10";
+        if(s==Shape.Display)b.Label=b.Rule="{sayi}";
+        return b; }
     public Edge Link(Box a, Box b, string label) { return Link(a.Id, b.Id, label); }
     public Edge Link(string from, string to, string label) {
         Edge e = new Edge { From = from, To = to, Label = label ?? "" };
@@ -67,15 +72,26 @@ public class Chart {
     public static Chart Example() { return Template(0); }
 
     public static Chart Template(int which) {
+        if (which == 4) return Addition();
         if (which == 1) return Loop();
         if (which == 2) return Approval();
         if (which == 3) return Reminder();
         return EvenOdd();
     }
     public static string[] TemplateNames() {
-        return new[] { "Tek mi, çift mi?", "1'den 5'e toplam (döngü)", "Onay akışı", "Gecikmeli hatırlatıcı" };
+        return new[] { "Tek mi, çift mi?", "1'den 5'e toplam (döngü)", "Onay akışı", "Gecikmeli hatırlatıcı", "İki sayıyı topla" };
     }
 
+    static Chart Addition(){
+        var d=new Chart();
+        var start=d.Add(Shape.Start,0,0);
+        var a=d.Add(Shape.Data,0,110,"Birinci sayıyı gir");a.Rule="birinci";
+        var b=d.Add(Shape.Data,0,220,"İkinci sayıyı gir");b.Rule="ikinci";
+        var sum=d.Add(Shape.Process,0,330,"İki sayıyı topla");sum.Rule="toplam = birinci + ikinci";
+        var output=d.Add(Shape.Display,0,440,"Toplamı göster");output.Rule="Toplam = {toplam}";
+        var end=d.Add(Shape.End,0,550);
+        d.Link(start,a,"");d.Link(a,b,"");d.Link(b,sum,"");d.Link(sum,output,"");d.Link(output,end,"");return d;
+    }
     static Chart EvenOdd() {
         Chart d = new Chart();
         Box a = d.Add(Shape.Start, 0, 0, Style.Bilingual(Shape.Start));
