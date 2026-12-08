@@ -20,6 +20,7 @@ public class Box {
     public string Rule;
     public decimal DelaySeconds = 1m;
     public bool DataOutput;
+    public string ActionId="";
     public int Fill = -1;           // ARGB override, -1 => palette default
     public int Stroke = -1;
     public float FontSize;          // 0 => default
@@ -190,10 +191,12 @@ public class Chart {
     }
 
     static readonly XmlSerializer Ser = new XmlSerializer(typeof(Chart));
-    public static Chart Open(string file) {
+    public byte[] ToBytes(){using(var s=new MemoryStream()){Ser.Serialize(s,this);return s.ToArray();}}
+    public static Chart Open(string file){using(var stream=File.OpenRead(file))return Read(stream);}
+    public static Chart Read(Stream stream) {
         var opt = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 10000000 };
         try {
-            using (var reader = XmlReader.Create(file, opt)) {
+            using (var reader = XmlReader.Create(stream, opt)) {
                 var d = (Chart)Ser.Deserialize(reader); d.Validate(); return d;
             }
         } catch (InvalidDataException) { throw; }

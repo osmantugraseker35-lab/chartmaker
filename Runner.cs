@@ -29,14 +29,14 @@ class Runner:Form {
         b.FlatAppearance.MouseOverBackColor=ControlPaint.Light(bg,0.25f);
         b.Click+=(s,e)=>action();return b;
     }
-    public Runner(Chart chart,bool auto,bool demonstration){
+    public Runner(Chart chart,bool auto,bool demonstration,bool standalone=false){
         model=chart;automatic=auto;demo=demonstration;
         Text="Chart Maker Osman  ·  Şemayı çalıştır";StartPosition=FormStartPosition.CenterParent;
-        Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);Font=Style.Font(14);BackColor=Color.White;MinimumSize=new Size(730,520);
+        Icon=SystemIcons.Application;Font=Style.Font(14);BackColor=Color.White;MinimumSize=new Size(730,520);
         var screen=Screen.PrimaryScreen.WorkingArea;ClientSize=new Size(Math.Min(1010,screen.Width-35),Math.Min(670,screen.Height-60));
         var bar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=54,BackColor=Color.FromArgb(28,49,51),Padding=new Padding(12,10,0,0),WrapContents=false};
         play=Btn("Duraklat",Toggle,114,Color.FromArgb(177,238,207),Color.FromArgb(28,49,51));step=Btn("Sonraki adım",()=>{automatic=false;if(IsDelay){waiting=true;RefreshPanel();}else Advance(null);},124);
-        bar.Controls.Add(play);bar.Controls.Add(step);bar.Controls.Add(Btn("Baştan başlat",()=>{demo=false;Start(true);},129));bar.Controls.Add(Btn("Düzenleyiciye dön",Close,153));
+        bar.Controls.Add(play);bar.Controls.Add(step);bar.Controls.Add(Btn("Baştan başlat",()=>{demo=false;Start(true);},129));bar.Controls.Add(Btn(standalone?"Çıkış":"Düzenleyiciye dön",Close,153));
         side=new TableLayoutPanel{Dock=DockStyle.Right,Width=278,ColumnCount=1,RowCount=9,Padding=new Padding(13,12,13,12),BackColor=Color.White};
         side.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         foreach(int h in new[]{23,60,40,22,57,22,52,22})side.RowStyles.Add(new RowStyle(SizeType.Absolute,h));side.RowStyles.Add(new RowStyle(SizeType.Percent,100));
