@@ -67,7 +67,7 @@ class Engine {
         else throw new FormatException("Başlangıç için tek bir giriş şekli belirle. Başlangıç şekline gelen ok olmamalı.");
     }
     public bool Input {get{return Current.Kind==Shape.ManualInput || (Current.Kind==Shape.Data && !Current.DataOutput);}}
-    public static bool HasRule(Shape k){return k==Shape.Decision||k==Shape.Process||k==Shape.Preparation||k==Shape.Data||k==Shape.ManualInput||k==Shape.Display;}
+    public static bool HasRule(Shape k){return k==Shape.Subprocess||k==Shape.ManualWork||k==Shape.Decision||k==Shape.Process||k==Shape.Preparation||k==Shape.Data||k==Shape.ManualInput||k==Shape.Display;}
     public static string RuleTitle(Shape k){
         if(k==Shape.Decision)return "Karar koşulu";
         if(k==Shape.Data||k==Shape.ManualInput)return "Girdinin kaydedileceği değişken";
@@ -239,6 +239,11 @@ class Engine {
         if(Finished)return "";if(Steps>=1000)throw new FormatException("1.000 adım sınırına ulaşıldı. Döngünün bitiş koşulunu kontrol et.");
         Box node=Current;var exits=Model.Edges.Where(e=>e.From==node.Id).ToList();string log=node.Label;
         if(node.Kind==Shape.End && exits.Count>0)throw new FormatException(Name(node)+": Bitiş şeklinden çıkan oku kaldır.");
+        if(node.ActionId=="message"){LatestOutput=node.Label;log="Çıktı → "+LatestOutput;}
+        if(node.ActionId=="zero"){Variables["sayi"]=0;log+=" → sayi = 0";}
+        if(node.ActionId=="store"){decimal v;if(!Variables.TryGetValue("sayi",out v))throw new FormatException("Önce sayi değişkenine bir değer ver.");Variables["kayit"]=v;log+=" → kayit = "+Number(v);}
+        if(node.ActionId=="read"){decimal v;if(!Variables.TryGetValue("kayit",out v))throw new FormatException("Önce bu çalıştırmada bir değer sakla.");Variables["sayi"]=v;log+=" → sayi = "+Number(v);}
+        if(node.ActionId=="log")log="Not → "+node.Label;
         if(node.Kind==Shape.End){Steps++;Finished=true;return log;}
         string rule=(node.Rule??"").Trim();Edge next=null;
         try{
@@ -257,7 +262,7 @@ class Engine {
             else if(node.Kind==Shape.Display || (node.Kind==Shape.Data && node.DataOutput)){string text=rule.Length==0?node.Label:rule;
                 LatestOutput=Regex.Replace(text,@"\{([^{}]+)\}",m=>Number(Arithmetic.Value(m.Groups[1].Value,Variables)));
                 LatestOutput=EvaluateTail(LatestOutput,Variables);log="Çıktı → "+LatestOutput;}
-            else if((node.Kind==Shape.Process||node.Kind==Shape.Preparation) && rule.Length>0){
+            else if((node.Kind==Shape.Process||node.Kind==Shape.Preparation||node.Kind==Shape.Subprocess||node.Kind==Shape.ManualWork) && rule.Length>0){
                 int index=rule.IndexOf('=');if(index<1)throw new FormatException(NumberOnly.IsMatch(rule)?"'"+rule+"' tek başına hesaplama değil. 'sonuç = "+rule+"' yaz.":"Hesaplamada '=' yok. Örnek: sonuç = sayı * 2");
                 string name=rule.Substring(0,index).Trim();CheckName(name);decimal value=Arithmetic.Value(rule.Substring(index+1),Variables);Variables[name]=value;log+=" → "+name+" = "+Number(value);}
         }
