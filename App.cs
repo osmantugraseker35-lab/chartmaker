@@ -17,7 +17,7 @@ namespace Akis {
 class Editor:Form {
     readonly Board board=new Board();
     readonly Button undo,redo,connect,erase;
-    readonly ToolStripMenuItem exportPng,exportSvg;
+    readonly ToolStripMenuItem exportPng,exportSvg,exportExe;
     readonly Label title,counts,guide,zoom;
     readonly ToolTip tips=new ToolTip();
     string file;
@@ -52,7 +52,7 @@ class Editor:Form {
 
     public Editor(string initial){
         Text="Chart Maker Osman";Font=Style.Font(14);BackColor=Color.White;
-        Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);StartPosition=FormStartPosition.CenterScreen;
+        Icon=SystemIcons.Application;StartPosition=FormStartPosition.CenterScreen;
         AutoScaleMode=AutoScaleMode.None;MinimumSize=new Size(1120,660);AllowDrop=true;
         var screen=Screen.PrimaryScreen.WorkingArea;
         ClientSize=new Size(Math.Min(1240,screen.Width-32),Math.Min(790,screen.Height-58));
@@ -75,7 +75,7 @@ class Editor:Form {
         menu.Items.Add(new ToolStripSeparator());
         exportPng=Item("PNG olarak aktar…",(s,e)=>ExportPng());
         exportSvg=Item("SVG olarak aktar…",(s,e)=>ExportSvg());
-        menu.Items.Add(exportPng);menu.Items.Add(exportSvg);
+        exportExe=Item("EXE olarak aktar…",(s,e)=>ExportExe());menu.Items.Add(exportExe);menu.Items.Add(exportPng);menu.Items.Add(exportSvg);
         menu.Items.Add(Item("Yazdır…   Ctrl+P",(s,e)=>Print()));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("Çıkış",(s,e)=>Close()));
@@ -98,7 +98,7 @@ class Editor:Form {
         var extra=new Panel{Visible=false};Put(side,extra,15,329,183,600);
         for(int i=0;i<palette.Length;i++){
             Shape k=palette[i];
-            var button=ButtonFor(Style.Bilingual(k),()=>{board.Add(k);if(Engine.HasRule(k))EditLabel();board.Focus();},166,Light,Style.Ink,"Şemaya ekle");
+            var button=ButtonFor(Style.Bilingual(k),()=>{board.Add(k);EditLabel();board.Focus();},166,Light,Style.Ink,"Şemaya ekle");
             button.Image=Glyph(k);button.ImageAlign=ContentAlignment.MiddleLeft;button.TextAlign=ContentAlignment.MiddleLeft;
             button.TextImageRelation=TextImageRelation.ImageBeforeText;button.Padding=new Padding(7,0,0,0);
             if(i<5)Put(side,button,15,48+i*48,183,45);else Put(extra,button,0,(i-5)*48,183,45);
@@ -257,7 +257,7 @@ class Editor:Form {
         undo.Enabled=board.CanUndo;redo.Enabled=board.CanRedo;
         // Style panel appears only when there is something to style, so the
         // canvas keeps the full width while drawing.
-        exportPng.Enabled=exportSvg.Enabled=board.Doc.Boxes.Count>0;
+        exportExe.Enabled=exportPng.Enabled=exportSvg.Enabled=board.Doc.Boxes.Count>0;
         connect.BackColor=board.Linking?Style.Accent:Light;connect.ForeColor=board.Linking?Color.White:Style.Ink;
         erase.BackColor=board.Erasing?Style.Accent:Light;erase.ForeColor=board.Erasing?Color.White:Style.Ink;
         guide.Text=board.Erasing?"Silmek istediğin oka veya şekle tıkla.    Esc · İptal":
@@ -323,7 +323,7 @@ class Editor:Form {
         bool varName=b!=null && (b.Kind==Shape.Data || b.Kind==Shape.ManualInput);
         bool presets=b!=null && !delay && !varName && Engine.HasRule(b.Kind);
         bool rule=b!=null && (delay || varName || presets);
-        int height=presets?452:(rule?266:150);
+        int height=presets?452:(b!=null?344:150);
         using(var d=new Form{Text=b!=null?Style.Names[(int)b.Kind]:"Ok etiketi",ClientSize=new Size(435,height),FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,StartPosition=FormStartPosition.CenterParent,Font=Font,BackColor=Color.White}){
             var input=new TextBox{Text=old,Multiline=true,ScrollBars=ScrollBars.Vertical,AcceptsReturn=true};
             var ok=new Button{Text="Uygula",DialogResult=DialogResult.OK};
@@ -331,7 +331,7 @@ class Editor:Form {
             var seconds=new NumericUpDown{Minimum=0,Maximum=86400,DecimalPlaces=3,Increment=0.1m,Value=delay?b.DelaySeconds:1};
             var outputMode=new CheckBox{Text="Çıktı olarak kullan",Checked=varName && b.DataOutput};
             var formula=new TextBox{Text=b==null?"":(b.Rule??""),Font=Style.Font(13)};
-            string generated="";
+            string generated="",action=b==null?"":b.ActionId??"";
             if(presets){
                 int picked;decimal number;string variableName;
                 bool matched=Engine.MatchPreset(b.Kind,b.Rule??"",b.Label??"",out picked,out number,out variableName);
@@ -420,16 +420,41 @@ class Editor:Form {
                     Put(d,formula,15,114,404,27);Put(d,hint,15,146,400,58);
                 }
             }
-            if(!presets){int y=rule?218:101;Put(d,cancel,224,y,90,32);Put(d,ok,327,y,92,32);d.ClientSize=new Size(435,y+50);}
+            if(!presets && b!=null){
+                var choices=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList};
+                string[] names,ids;
+                if(delay){names=new[]{"Özel süre bekle","1 saniye bekle","3 saniye bekle","5 saniye bekle"};ids=new[]{"","1","3","5"};}
+                else if(varName){
+                    names=b.Kind==Shape.Data?new[]{"Sayı iste","Puan iste","Sonucu ekrana yaz","Kendi ayarım"}:new[]{"Sayı iste","Puan iste","Kendi ayarım"};
+                    ids=b.Kind==Shape.Data?new[]{"sayi","puan","{sayi}",""}:new[]{"sayi","puan",""};
+                }else if(b.Kind==Shape.Database){names=new[]{"Sonraki adıma geç","Sayıyı bu çalıştırmada sakla","Saklanan sayıyı geri al"};ids=new[]{"","store","read"};}
+                else if(b.Kind==Shape.Start){names=new[]{"Akışı başlat","Sayıyı sıfırdan başlat","Başlangıç mesajı göster"};ids=new[]{"","zero","message"};}
+                else if(b.Kind==Shape.End){names=new[]{"Akışı bitir","Bitiş mesajı göster"};ids=new[]{"","message"};}
+                else{names=new[]{"Sonraki adıma geç","Şeklin metnini ekranda göster","Metni çalışma günlüğüne yaz"};ids=new[]{"","message","log"};}
+                int row=rule?206:88;Put(d,Caption("Ne yapsın?",14,true,Style.Ink),15,row,404,22);Put(d,choices,15,row+23,404,27);
+                choices.Items.AddRange(names);
+                int pick=Array.IndexOf(ids,delay?Engine.Number(seconds.Value):varName?formula.Text:action);
+                if(varName && (pick<0 || formula.Text.Length==0 || (outputMode.Checked && formula.Text!="{sayi}")))pick=ids.Length-1;
+                bool changing=false;choices.SelectedIndex=Math.Max(0,pick);
+                choices.SelectedIndexChanged+=(sender,args)=>{changing=true;string id=ids[choices.SelectedIndex];
+                    if(delay && id!="")seconds.Value=decimal.Parse(id);
+                    else if(varName && id!=""){outputMode.Checked=id=="{sayi}";formula.Text=id;}
+                    else if(!delay && !varName)action=id;
+                    changing=false;};
+                seconds.ValueChanged+=(sender,args)=>{if(!changing && delay)choices.SelectedIndex=Math.Max(0,Array.IndexOf(ids,Engine.Number(seconds.Value)));};
+                formula.TextChanged+=(sender,args)=>{if(!changing && varName)choices.SelectedIndex=ids.Length-1;};
+                outputMode.CheckedChanged+=(sender,args)=>{if(!changing && varName)choices.SelectedIndex=ids.Length-1;};
+            }
+            if(!presets){int y=b==null?101:rule?271:149;Put(d,cancel,224,y,90,32);Put(d,ok,327,y,92,32);d.ClientSize=new Size(435,y+50);}
             d.AcceptButton=ok;d.CancelButton=cancel;
             d.Shown+=(s,e)=>{input.Focus();input.SelectAll();};
             if(d.ShowDialog(this)==DialogResult.OK){
                 string value=input.Text;
                 string newRule=presets?generated:formula.Text.Trim();
                 if(presets && input.Text==old && (old==Style.Bilingual(b.Kind) || old==b.Rule))value=newRule;
-                bool changed=value!=old || (delay && seconds.Value!=b.DelaySeconds) || (varName && outputMode.Checked!=b.DataOutput) || (b!=null && !delay && newRule!=(b.Rule??""));
+                bool changed=(b!=null && action!=(b.ActionId??"")) || value!=old || (delay && seconds.Value!=b.DelaySeconds) || (varName && outputMode.Checked!=b.DataOutput) || (b!=null && !delay && newRule!=(b.Rule??""));
                 if(changed)board.Modify(delegate{
-                    if(b!=null){b.Label=value;if(delay)b.DelaySeconds=seconds.Value;else if(rule)b.Rule=newRule;if(varName)b.DataOutput=outputMode.Checked;}
+                    if(b!=null){b.ActionId=action;b.Label=value;if(delay)b.DelaySeconds=seconds.Value;else if(rule)b.Rule=newRule;if(varName)b.DataOutput=outputMode.Checked;}
                     else edge.Label=value;
                 });
             }
@@ -458,6 +483,15 @@ class Editor:Form {
         catch(Exception ex){Error("Şema açılamadı.",ex);}
     }
     void OpenDialog(){using(var d=new OpenFileDialog{Filter=Filter})if(d.ShowDialog(this)==DialogResult.OK)OpenFile(d.FileName);}
+    void ExportExe(){
+        if(board.Doc.Boxes.Count==0)return;
+        var issues=Engine.Problems(board.Doc);
+        if(issues.Count>0){MessageBox.Show(this,issues[0].Text,"Önce şemayı düzelt");if(issues[0].Box!=null)board.Reveal(issues[0].Box);return;}
+        using(var dialog=new SaveFileDialog{Title="Çalıştırılabilir şema",Filter="Windows uygulaması (*.exe)|*.exe",DefaultExt="exe",FileName=file==null?"Semam":Path.GetFileNameWithoutExtension(file)}){
+            if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+            try{Program.Export(board.Doc,dialog.FileName);}catch(Exception ex){Error("EXE oluşturulamadı.",ex);}
+        }
+    }
     void ExportPng(){
         if(board.Doc.Boxes.Count==0)return;
         using(var d=new SaveFileDialog{Filter="PNG görüntüsü (*.png)|*.png",DefaultExt="png",FileName=file==null?"Akış şeması":Path.GetFileNameWithoutExtension(file)}){
@@ -525,6 +559,37 @@ class Editor:Form {
     }
 }
 static class Program{
-    [STAThread] static void Main(string[] args){Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);Application.Run(new Editor(args.Length==1?args[0]:null));}
+    static byte[] editorImage;
+    static readonly byte[] signature=System.Text.Encoding.ASCII.GetBytes("ChartMakerOsman.Chart.1");
+    public static void Export(Chart chart,string destination){
+        if(editorImage==null)throw new IOException("Editörü bir klasöre kaydedip tekrar aç ve dışa aktar.");
+        if(String.Equals(Path.GetFullPath(destination),Application.ExecutablePath,StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Şema için editörden farklı bir dosya adı seç.");
+        var data=chart.ToBytes();
+        using(var test=new MemoryStream(data))Chart.Read(test);
+        Chart.Atomic(destination,stream=>{
+            stream.Write(editorImage,0,editorImage.Length);stream.Write(data,0,data.Length);
+            var length=BitConverter.GetBytes(data.Length);stream.Write(length,0,length.Length);stream.Write(signature,0,signature.Length);
+        });
+    }
+    public static Chart ReadEmbedded(byte[] image){
+        int end=image.Length-signature.Length;
+        if(end<4)return null;
+        for(int i=0;i<signature.Length;i++)if(image[end+i]!=signature[i])return null;
+        int size=BitConverter.ToInt32(image,end-4);
+        if(size<=0 || size>end-4)throw new InvalidDataException("Gömülü şema okunamadı.");
+        using(var stream=new MemoryStream(image,end-4-size,size,false))return Chart.Read(stream);
+    }
+    [STAThread] static void Main(string[] args){
+        Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+        try{
+            byte[] image=File.ReadAllBytes(typeof(Program).Assembly.Location);
+            Chart chart=ReadEmbedded(image);
+            if(chart!=null){Application.Run(new Runner(chart,true,false,true));return;}
+            editorImage=image;
+        }catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
+        catch(Exception ex){MessageBox.Show(ex.Message,"Chart Maker Osman");return;}
+        Application.Run(new Editor(args.Length==1?args[0]:null));
+    }
 }
 }
