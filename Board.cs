@@ -1,0 +1,411 @@
+﻿using System;
+using System.Linq;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Windows.Forms;
+using System.Collections.Generic;
+
+namespace Akis {
+class Board:Control {
+    public Chart Doc=Chart.Example();
+    public List<Box> Sel=new List<Box>();
+    public Edge Wire;
+    public Box Source;
+    public bool Linking, ReadOnly, Erasing;
+    public Box Active;
+    public Box Fault;
+    public Edge Traversed;
+    public bool ShowGrid=true, Snap=true, Ortho=false;
+    public float Zoom=1;
+    float ox,oy;
+    Point start, last;
+    PointF panFrom;
+    bool dragging,panning,moved,rubber,resizing;
+    int handle=-1;
+    RectangleF startBounds,rubberRect;
+    readonly Dictionary<string,PointF> dragFrom=new Dictionary<string,PointF>();
+    float vGuide=float.NaN,hGuide=float.NaN;
+    public event Action Changed, State;
+    public event Action EditRequested;
+    readonly List<Chart> undo=new List<Chart>(),redo=new List<Chart>();
+
+    public Board(){DoubleBuffered=true;ResizeRedraw=true;BackColor=Style.Canvas;TabStop=true;}
+    public Box Selected {get{return Sel.Count>0?Sel[0]:null;}}
+    public bool CanUndo {get{return undo.Count>0;}}
+    public bool CanRedo {get{return redo.Count>0;}}
+
+    public void UpdateState(){Invalidate();if(State!=null)State();}
+    void Modified(){UpdateState();if(Changed!=null)Changed();}
+    void Remember(){undo.Add(Doc.Copy());if(undo.Count>80)undo.RemoveAt(0);redo.Clear();}
+    public void Modify(Action action){Remember();action();Modified();}
+    public void Reset(Chart doc){Doc=doc;undo.Clear();redo.Clear();ClearSelection();Fit();}
+
+    void ClearSelection(){Erasing=false;Sel.Clear();Source=null;Wire=null;Linking=false;Cursor=Cursors.Default;}
+    public void ClearSel(){Sel.Clear();Wire=null;Source=null;UpdateState();}
+    public void SelectAll(){Sel.Clear();Sel.AddRange(Doc.Boxes);Wire=null;UpdateState();}
+    public void EraseMode(){bool on=!Erasing;ClearSelection();Erasing=on;Cursor=on?Cursors.Cross:Cursors.Default;UpdateState();}
+    public void LinkMode(bool on){Erasing=false;Source=null;Linking=on;Cursor=on?Cursors.Cross:Cursors.Default;UpdateState();}
+
+    public void History(bool back){var a=back?undo:redo;var b=back?redo:undo;if(a.Count==0)return;b.Add(Doc.Copy());Doc=a[a.Count-1];a.RemoveAt(a.Count-1);ClearSelection();Modified();}
+
+    public void Remove(){
+        if(Sel.Count>0){var pick=Sel.ToList();Modify(delegate{foreach(var b in pick){Doc.Edges.RemoveAll(e=>e.From==b.Id || e.To==b.Id);Doc.Boxes.Remove(b);}Sel.Clear();});}
+        else if(Wire!=null){var w=Wire;Modify(delegate{Doc.Edges.Remove(w);Wire=null;});}
+    }
+
+    public void Nudge(float dx,float dy){
+        if(Sel.Count==0)return;
+        Modify(delegate{foreach(var b in Sel){b.X+=dx;b.Y+=dy;}});
+    }
+
+    public Box Add(Shape k){
+        PointF p=World(new Point(Width/2,Height/2));float x=p.X,y=p.Y;
+        while(Doc.Boxes.Any(b=>Math.Abs(b.X-x)<44 && Math.Abs(b.Y-y)<32)){x+=25;y+=25;}
+        Box made=null;
+        Modify(delegate{Sel.Clear();Wire=null;made=Doc.Add(k,x,y);Sel.Add(made);});
+        return made;
+    }
+
+    public void Duplicate(){
+        if(Sel.Count==0)return;
+        Chart part=Doc.Fragment(Sel,26,26);
+        Modify(delegate{Sel.Clear();foreach(var b in part.Boxes){Doc.Boxes.Add(b);Sel.Add(b);}foreach(var e in part.Edges)Doc.Edges.Add(e);});
+    }
+
+    public void Paste(Chart part){
+        if(part==null || part.Boxes.Count==0)return;
+        Chart copy=part.Fragment(part.Boxes,26,26);
+        Modify(delegate{Sel.Clear();foreach(var b in copy.Boxes){Doc.Boxes.Add(b);Sel.Add(b);}foreach(var e in copy.Edges)Doc.Edges.Add(e);});
+    }
+
+    PointF World(Point p){return new PointF((p.X-ox)/Zoom,(p.Y-oy)/Zoom);}
+
+    public void Fit(){
+        RectangleF r=Doc.Bounds();
+        float w=Math.Max(1,Width-84),h=Math.Max(1,Height-70);
+        Zoom=Math.Max(.02f,Math.Min(1.25f,Math.Min(w/r.Width,h/r.Height)));
+        ox=Width/2f-(r.X+r.Width/2)*Zoom;oy=Height/2f-(r.Y+r.Height/2)*Zoom;UpdateState();
+    }
+    public void ZoomTo(float z){ScaleAt(z/Zoom,new Point(Width/2,Height/2));}
+    // Centre the viewport on one shape and make it the selection. Used by the
+    // run-time fault report so the broken shape is impossible to miss.
+    public void Reveal(Box b){        if(b==null)return;
+        Sel.Clear();Sel.Add(b);Wire=null;
+        RectangleF r=b.Bounds();
+        if(Zoom<.6f)Zoom=.85f;
+        ox=Width/2f-(r.X+r.Width/2)*Zoom;oy=Height/2f-(r.Y+r.Height/2)*Zoom;
+        UpdateState();
+    }
+    // Pan just enough to keep the running step on screen; never rescale, so the
+    // canvas does not jump between steps.
+    public void KeepVisible(Box b){
+        if(b==null)return;
+        RectangleF r=b.Bounds();r.Inflate(48,48);
+        float left=r.X*Zoom+ox,top=r.Y*Zoom+oy,right=left+r.Width*Zoom,bottom=top+r.Height*Zoom;
+        bool moved=false;
+        if(left<0){ox-=left-16;moved=true;}
+        if(top<0){oy-=top-16;moved=true;}
+        if(right>Width){ox-=right-Width+16;moved=true;}
+        if(bottom>Height){oy-=bottom-Height+16;moved=true;}
+        if(moved)UpdateState();
+    }
+    public void ScaleAt(float factor,Point at){PointF p=World(at);Zoom=Math.Max(.02f,Math.Min(4,Zoom*factor));ox=at.X-p.X*Zoom;oy=at.Y-p.Y*Zoom;UpdateState();}
+    protected override void OnMouseWheel(MouseEventArgs e){base.OnMouseWheel(e);ScaleAt((float)Math.Pow(1.15,e.Delta/120.0),e.Location);}
+
+    public static PointF Boundary(Shape kind,RectangleF from,RectangleF to){
+        float cx=from.X+from.Width/2,cy=from.Y+from.Height/2;
+        float tx=to.X+to.Width/2,ty=to.Y+to.Height/2;
+        float dx=tx-cx,dy=ty-cy;
+        float dist=(float)Math.Sqrt(dx*dx+dy*dy);
+        if(dist<.001f)return new PointF(cx,cy);
+        dx/=dist;dy/=dist;float low=0,high=Math.Max(from.Width,from.Height)*1.4f;
+        using(var p=Style.Path(kind,from)){
+            for(int i=0;i<16;i++){float m=(low+high)/2;if(p.IsVisible(cx+dx*m,cy+dy*m))low=m;else high=m;}
+        }
+        return new PointF(cx+dx*low,cy+dy*low);
+    }
+
+    public PointF[] RouteFor(Edge e){
+        var map=Doc.Boxes.ToDictionary(x=>x.Id);
+        Box a,b;if(!map.TryGetValue(e.From,out a) || !map.TryGetValue(e.To,out b))return null;
+        RectangleF ra=a.Bounds(),rb=b.Bounds();
+        if(!(e.Ortho||Ortho)){
+            return new[]{Boundary(a.Kind,ra,rb),Boundary(b.Kind,rb,ra)};
+        }
+        float acx=ra.X+ra.Width/2,acy=ra.Y+ra.Height/2,bcx=rb.X+rb.Width/2,bcy=rb.Y+rb.Height/2;
+        bool gapX=rb.Left>=ra.Right+8 || ra.Left>=rb.Right+8;
+        bool gapY=rb.Top>=ra.Bottom+8 || ra.Top>=rb.Bottom+8;
+        bool vertical;
+        if(gapY && !gapX)vertical=true;
+        else if(gapX && !gapY)vertical=false;
+        else vertical=Math.Abs(bcy-acy)>=Math.Abs(bcx-acx);
+        if(vertical){
+            float sy=bcy>acy?ra.Bottom:ra.Top,ey=bcy>acy?rb.Top:rb.Bottom,my=(sy+ey)/2;
+            return new[]{new PointF(acx,sy),new PointF(acx,my),new PointF(bcx,my),new PointF(bcx,ey)};
+        }else{
+            float sx=bcx>acx?ra.Right:ra.Left,ex=bcx>acx?rb.Left:rb.Right,mx=(sx+ex)/2;
+            return new[]{new PointF(sx,acy),new PointF(mx,acy),new PointF(mx,bcy),new PointF(ex,bcy)};
+        }
+    }
+
+    static float Distance(PointF p,PointF a,PointF b){
+        float dx=b.X-a.X,dy=b.Y-a.Y,d=dx*dx+dy*dy;
+        float t=d==0?0:Math.Max(0,Math.Min(1,((p.X-a.X)*dx+(p.Y-a.Y)*dy)/d));
+        float x=p.X-a.X-t*dx,y=p.Y-a.Y-t*dy;return (float)Math.Sqrt(x*x+y*y);
+    }
+    static float Distance(PointF p,PointF[] pts){
+        float best=float.MaxValue;
+        for(int i=0;i+1<pts.Length;i++)best=Math.Min(best,Distance(p,pts[i],pts[i+1]));
+        return best;
+    }
+    static PointF LabelAnchor(PointF[] pts){
+        float total=0;for(int i=0;i+1<pts.Length;i++)total+=(float)Math.Sqrt(Math.Pow(pts[i+1].X-pts[i].X,2)+Math.Pow(pts[i+1].Y-pts[i].Y,2));
+        float walk=0;
+        for(int i=0;i+1<pts.Length;i++){
+            float len=(float)Math.Sqrt(Math.Pow(pts[i+1].X-pts[i].X,2)+Math.Pow(pts[i+1].Y-pts[i].Y,2));
+            if(walk+len>=total/2 && len>0){float t=(total/2-walk)/len;return new PointF(pts[i].X+(pts[i+1].X-pts[i].X)*t,pts[i].Y+(pts[i+1].Y-pts[i].Y)*t);}
+            walk+=len;
+        }
+        return pts[pts.Length-1];
+    }
+
+    Box Hit(PointF p){for(int i=Doc.Boxes.Count-1;i>=0;i--){var b=Doc.Boxes[i];using(var path=Style.Path(b.Kind,b.Bounds()))if(path.IsVisible(p))return b;}return null;}
+    bool InSel(PointF p){foreach(var b in Sel)using(var path=Style.Path(b.Kind,b.Bounds()))if(path.IsVisible(p))return true;return false;}
+    Edge HitEdge(PointF p){
+        foreach(var e in Doc.Edges.AsEnumerable().Reverse()){var pts=RouteFor(e);if(pts==null)continue;
+            if(Distance(p,pts)<7/Zoom)return e;
+            if(e.Label.Length>0){var a=LabelAnchor(pts);float w=Math.Max(34,e.Label.Length*9.4f);if(new RectangleF(a.X-w/2,a.Y-12,w,24).Contains(p))return e;}}
+        return null;
+    }
+    PointF[] HandlePoints(){
+        if(Sel.Count!=1)return new PointF[0];
+        RectangleF r=Sel[0].Bounds();
+        return new[]{new PointF(r.Left,r.Top),new PointF(r.X+r.Width/2,r.Top),new PointF(r.Right,r.Top),new PointF(r.Right,r.Y+r.Height/2),
+                     new PointF(r.Right,r.Bottom),new PointF(r.X+r.Width/2,r.Bottom),new PointF(r.Left,r.Bottom),new PointF(r.Left,r.Y+r.Height/2)};
+    }
+    int HitHandle(Point screen){
+        var hs=HandlePoints();if(hs.Length==0)return -1;
+        for(int i=0;i<hs.Length;i++){float sx=hs[i].X*Zoom+ox,sy=hs[i].Y*Zoom+oy;
+            if(Math.Abs(screen.X-sx)<=7 && Math.Abs(screen.Y-sy)<=7)return i;}
+        return -1;
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e){
+        base.OnMouseDown(e);Focus();start=e.Location;moved=false;
+        if(e.Button==MouseButtons.Middle){panning=true;Capture=true;panFrom=new PointF(ox,oy);Cursor=Cursors.SizeAll;return;}
+        if(ReadOnly)return;
+        var p=World(e.Location);
+        if(e.Button==MouseButtons.Right){
+            if(!InSel(p)){Sel.Clear();var hb=Hit(p);if(hb!=null)Sel.Add(hb);Wire=hb==null?HitEdge(p):null;}
+            UpdateState();return;
+        }
+        if(e.Button!=MouseButtons.Left)return;
+        if(Erasing){
+            var b=Hit(p);
+            if(b!=null){Sel.Clear();Sel.Add(b);Remove();Sel.Clear();}
+            else{var target=HitEdge(p);if(target!=null)Modify(delegate{Doc.Edges.Remove(target);});}
+            return;
+        }
+        if(Linking){
+            var b=Hit(p);
+            if(b!=null){
+                if(Source==null){Source=b;Sel.Clear();Sel.Add(b);Wire=null;}
+                else if(Source!=b){
+                    var from=Source;var dest=b;var existing=Doc.Edges.FirstOrDefault(v=>v.From==from.Id && v.To==dest.Id);
+                    if(existing==null)Modify(delegate{
+                        string label="";
+                        if(from.Kind==Shape.Decision){var exits=Doc.Out(from).ToList();if(!exits.Any(v=>v.Label=="Evet"))label="Evet";else if(!exits.Any(v=>v.Label=="Hayır"))label="Hayır";}
+                        var made=Doc.Link(from,dest,label);Sel.Clear();Sel.Add(dest);Wire=made;});
+                    else {Sel.Clear();Sel.Add(dest);Wire=existing;}
+                    Source=null;LinkMode(false);
+                }
+            }
+            UpdateState();return;
+        }
+        int h=HitHandle(e.Location);
+        if(h>=0){resizing=true;handle=h;startBounds=Sel[0].Bounds();Remember();Capture=true;return;}
+        Box hit=Hit(p);
+        if(hit!=null){
+            bool ctrl=(ModifierKeys & Keys.Control)==Keys.Control;
+            if(ctrl && Sel.Contains(hit)){Sel.Remove(hit);UpdateState();return;}
+            if(!Sel.Contains(hit)){if(!ctrl)Sel.Clear();Sel.Add(hit);}
+            Wire=null;
+            dragFrom.Clear();foreach(var s in Sel)dragFrom[s.Id]=new PointF(s.X,s.Y);
+            dragging=true;Capture=true;UpdateState();return;
+        }
+        Edge edge=HitEdge(p);
+        if(edge!=null){Sel.Clear();Wire=edge;UpdateState();return;}
+        if((ModifierKeys & Keys.Control)!=Keys.Control){Sel.Clear();Wire=null;}
+        rubber=true;rubberRect=new RectangleF(p.X,p.Y,0,0);Capture=true;UpdateState();
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e){
+        base.OnMouseMove(e);
+        last=e.Location;
+        if(panning){ox=panFrom.X+e.X-start.X;oy=panFrom.Y+e.Y-start.Y;Invalidate();return;}
+        if(dragging && Sel.Count>0){
+            int rawX=e.X-start.X,rawY=e.Y-start.Y;
+            if(!moved && Math.Abs(rawX)+Math.Abs(rawY)<4)return;
+            if(!moved){Remember();moved=true;}
+            var lead=Sel[0];var from=dragFrom[lead.Id];
+            float dx=rawX/Zoom,dy=rawY/Zoom;
+            float nx=from.X+dx,ny=from.Y+dy;
+            bool free=(ModifierKeys & Keys.Alt)==Keys.Alt;
+            if(Snap && !free){nx=(float)Math.Round(nx/8f)*8f;ny=(float)Math.Round(ny/8f)*8f;}
+            vGuide=float.NaN;hGuide=float.NaN;
+            if(!free){
+                float tol=7/Zoom,adjX=0,adjY=0,bx=tol,by=tol;
+                SizeF size=lead.Bounds().Size;
+                RectangleF pr=new RectangleF(nx-size.Width/2,ny-size.Height/2,size.Width,size.Height);
+                foreach(var o in Doc.Boxes){
+                    if(Sel.Contains(o))continue;
+                    RectangleF or=o.Bounds();float ocx=or.X+or.Width/2,ocy=or.Y+or.Height/2;
+                    float pcx=pr.X+pr.Width/2,pcy=pr.Y+pr.Height/2;
+                    foreach(float a in new[]{pr.Left,pcx,pr.Right})foreach(float b in new[]{or.Left,ocx,or.Right}){
+                        float d=b-a;if(Math.Abs(d)<bx){bx=Math.Abs(d);adjX=d;vGuide=b;}}
+                    foreach(float a in new[]{pr.Top,pcy,pr.Bottom})foreach(float b in new[]{or.Top,ocy,or.Bottom}){
+                        float d=b-a;if(Math.Abs(d)<by){by=Math.Abs(d);adjY=d;hGuide=b;}}
+                }
+                nx+=adjX;ny+=adjY;
+            }
+            float offX=nx-from.X,offY=ny-from.Y;
+            foreach(var s in Sel){var o=dragFrom[s.Id];s.X=o.X+offX;s.Y=o.Y+offY;}
+            Invalidate();return;
+        }
+        if(resizing && Sel.Count==1){
+            float dx=(e.X-start.X)/Zoom,dy=(e.Y-start.Y)/Zoom;
+            RectangleF r=startBounds;
+            float l=r.Left,t=r.Top,rt=r.Right,bt=r.Bottom;
+            if(handle==0||handle==6||handle==7)l+=dx;
+            if(handle==2||handle==3||handle==4)rt+=dx;
+            if(handle==0||handle==1||handle==2)t+=dy;
+            if(handle==4||handle==5||handle==6)bt+=dy;
+            if(Snap && (ModifierKeys & Keys.Alt)!=Keys.Alt){
+                l=(float)Math.Round(l/8f)*8f;rt=(float)Math.Round(rt/8f)*8f;
+                t=(float)Math.Round(t/8f)*8f;bt=(float)Math.Round(bt/8f)*8f;
+            }
+            if(rt-l<56)rt=l+56;if(bt-t<36)bt=t+36;
+            var b=Sel[0];b.X=(l+rt)/2;b.Y=(t+bt)/2;b.W=rt-l;b.H=bt-t;
+            Invalidate();return;
+        }
+        if(rubber){
+            PointF p0=World(new Point(Math.Min(start.X,last.X),Math.Min(start.Y,last.Y)));
+            PointF p1=World(new Point(Math.Max(start.X,last.X),Math.Max(start.Y,last.Y)));
+            rubberRect=new RectangleF(p0.X,p0.Y,Math.Max(1,p1.X-p0.X),Math.Max(1,p1.Y-p0.Y));
+            Invalidate();
+        }
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e){
+        base.OnMouseUp(e);Capture=false;
+        if(dragging && moved)Modified();else if(resizing)Modified();
+        if(rubber){
+            if(rubberRect.Width*Zoom>3 && rubberRect.Height*Zoom>3){
+                if((ModifierKeys & Keys.Control)!=Keys.Control)Sel.Clear();
+                foreach(var b in Doc.Boxes)if(rubberRect.IntersectsWith(b.Bounds()) && !Sel.Contains(b))Sel.Add(b);
+            }
+            rubber=false;UpdateState();
+        }
+        dragging=panning=resizing=false;handle=-1;vGuide=hGuide=float.NaN;
+        Cursor=(Linking||Erasing)?Cursors.Cross:Cursors.Default;
+    }
+    protected override void OnMouseCaptureChanged(EventArgs e){base.OnMouseCaptureChanged(e);if(!Capture){dragging=panning=resizing=false;rubber=false;}}
+    protected override void OnMouseDoubleClick(MouseEventArgs e){
+        base.OnMouseDoubleClick(e);
+        if(e.Button==MouseButtons.Left && !Linking && !Erasing && (Sel.Count>0 || Wire!=null)){dragging=false;Capture=false;if(EditRequested!=null)EditRequested();}
+    }
+
+    protected override void OnPaint(PaintEventArgs e){
+        base.OnPaint(e);var g=e.Graphics;
+        if(ShowGrid){
+            float gap=24*Zoom;while(gap<13)gap*=2;
+            using(var brush=new SolidBrush(Color.FromArgb(212,219,217)))
+                for(float x=ox%gap;x<Width;x+=gap)for(float y=oy%gap;y<Height;y+=gap)g.FillRectangle(brush,x,y,1.5f,1.5f);
+        }
+        g.TranslateTransform(ox,oy);g.ScaleTransform(Zoom,Zoom);
+        DrawDoc(g,true);
+        if(!float.IsNaN(vGuide))using(var pen=new Pen(Color.FromArgb(216,74,74),1.2f/Zoom))g.DrawLine(pen,vGuide,-100000,vGuide,100000);
+        if(!float.IsNaN(hGuide))using(var pen=new Pen(Color.FromArgb(216,74,74),1.2f/Zoom))g.DrawLine(pen,-100000,hGuide,100000,hGuide);
+        DrawHandles(g);
+        g.ResetTransform();
+        if(rubber){
+            RectangleF rr=RectangleF.FromLTRB(Math.Min(start.X,last.X),Math.Min(start.Y,last.Y),Math.Max(start.X,last.X),Math.Max(start.Y,last.Y));
+            if(rr.Width>0 && rr.Height>0){
+                using(var pen=new Pen(Style.Accent,1){DashStyle=DashStyle.Dash})using(var fill=new SolidBrush(Color.FromArgb(30,18,107,99))){
+                    g.FillRectangle(fill,rr);g.DrawRectangle(pen,rr.X,rr.Y,rr.Width,rr.Height);
+                }
+            }
+        }
+    }
+    void DrawHandles(Graphics g){
+        if(Sel.Count!=1 || Linking || Erasing)return;
+        float s=9/Zoom;
+        foreach(var p in HandlePoints())using(var fill=new SolidBrush(Color.White))using(var pen=new Pen(Style.Accent,1.4f/Zoom)){
+            g.FillRectangle(fill,p.X-s/2,p.Y-s/2,s,s);g.DrawRectangle(pen,p.X-s/2,p.Y-s/2,s,s);
+        }
+    }
+
+    public void DrawDoc(Graphics g,bool interactive){
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAlias;
+        using(var ink=new SolidBrush(Style.Ink))using(var fmt=Style.Center())using(var labelFont=Style.Font(13,true)){
+            foreach(var e in Doc.Edges){
+                var pts=RouteFor(e);if(pts==null)continue;
+                bool hot=interactive && (Wire==e || Traversed==e);
+                Color color=e.Stroke>=0?Color.FromArgb(e.Stroke):(hot?Style.Accent:Color.FromArgb(83,99,110));
+                float width=(e.Width>0?e.Width:2)*(hot?1.5f:1);
+                using(var pen=new Pen(color,width))using(var brush=new SolidBrush(color)){
+                    if(e.Dashed)pen.DashStyle=DashStyle.Dash;
+                    for(int i=0;i+1<pts.Length;i++){
+                        if(i+2==pts.Length){
+                            float dx=pts[i+1].X-pts[i].X,dy=pts[i+1].Y-pts[i].Y,len=(float)Math.Sqrt(dx*dx+dy*dy);
+                            if(len<1)continue;dx/=len;dy/=len;
+                            g.DrawLine(pen,pts[i],new PointF(pts[i+1].X-dx*7,pts[i+1].Y-dy*7));
+                            float hw=5.2f,hl=11f;
+                            g.FillPolygon(brush,new[]{pts[i+1],new PointF(pts[i+1].X-hl*dx+hw*dy,pts[i+1].Y-hl*dy-hw*dx),new PointF(pts[i+1].X-hl*dx-hw*dy,pts[i+1].Y-hl*dy+hw*dx)});
+                        }else g.DrawLine(pen,pts[i],pts[i+1]);
+                    }
+                }
+                if(e.Label.Length>0){
+                    var a=LabelAnchor(pts);
+                    SizeF sz=g.MeasureString(e.Label,labelFont);
+                    RectangleF lr=new RectangleF(a.X-sz.Width/2-5,a.Y-sz.Height/2-2,sz.Width+10,sz.Height+4);
+                    using(var bg=new SolidBrush(interactive?BackColor:Color.White))g.FillRectangle(bg,lr);
+                    g.DrawString(e.Label,labelFont,ink,lr,fmt);
+                }
+            }
+            foreach(var b in Doc.Boxes){
+                var r=b.Bounds();int k=(int)b.Kind;
+                using(var path=Style.Path(b.Kind,r))using(var fill=new SolidBrush(b.Fill>=0?Color.FromArgb(b.Fill):Style.Fill[k]))
+                using(var outline=new Pen(b.Stroke>=0?Color.FromArgb(b.Stroke):Style.Line[k],1.6f)){
+                    g.FillPath(fill,path);g.DrawPath(outline,path);Style.Detail(g,outline,b.Kind,r);
+                    if(Fault==b){var ring=r;ring.Inflate(7,7);using(var pen=new Pen(Color.FromArgb(198,52,52),3){DashStyle=DashStyle.Dash})using(var frame=Style.Path(b.Kind,ring))g.DrawPath(pen,frame);}
+                    if(interactive && Active==b){var halo=r;halo.Inflate(5,5);using(var line=new Pen(Color.FromArgb(0,122,96),4))using(var frame=Style.Path(b.Kind,halo))g.DrawPath(line,frame);}
+                    if(interactive && Sel.Contains(b)){
+                        var sel=r;sel.Inflate(5,5);
+                        if(Sel.Count==1)using(var selPath=Style.Path(b.Kind,sel))using(var pen=new Pen(Style.Accent,2){DashStyle=DashStyle.Dash})g.DrawPath(pen,selPath);
+                    }
+                }
+                string caption=b.Kind==Shape.Delay?b.Label+"\n"+Engine.Number(b.DelaySeconds)+" sn":b.Label;
+                RectangleF area=Style.TextRect(b.Kind,r);
+                using(var f=Style.Fit(g,caption,b.Kind,area,b.FontSize))g.DrawString(caption,f,ink,area,fmt);
+            }
+            if(interactive && Sel.Count>1){
+                RectangleF u=Sel[0].Bounds();for(int i=1;i<Sel.Count;i++)u=RectangleF.Union(u,Sel[i].Bounds());
+                u.Inflate(6,6);using(var pen=new Pen(Style.Accent,1.6f){DashStyle=DashStyle.Dash})g.DrawRectangle(pen,u.X,u.Y,u.Width,u.Height);
+            }
+        }
+    }
+
+    public void Export(string file){
+        RectangleF r=Doc.Bounds();r.Inflate(36,36);
+        float scale=Math.Min(2,Math.Min(4096/r.Width,4096/r.Height));
+        using(var bmp=new Bitmap(Math.Max(1,(int)Math.Ceiling(r.Width*scale)),Math.Max(1,(int)Math.Ceiling(r.Height*scale))))
+        using(var g=Graphics.FromImage(bmp)){
+            g.Clear(Color.White);g.ScaleTransform(scale,scale);g.TranslateTransform(-r.X,-r.Y);
+            DrawDoc(g,false);Chart.Atomic(file,s=>bmp.Save(s,ImageFormat.Png));
+        }
+    }
+}
+}

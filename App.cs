@@ -1,0 +1,527 @@
+﻿using System;
+using System.IO;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Printing;
+using System.Windows.Forms;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+
+[assembly:AssemblyTitle("Chart Maker Osman")]
+[assembly:AssemblyProduct("Chart Maker Osman")]
+[assembly:AssemblyDescription("Türkçe akış şeması düzenleyicisi")]
+[assembly:AssemblyVersion("3.0.0.0")]
+
+namespace Akis {
+class Editor:Form {
+    readonly Board board=new Board();
+    readonly Button undo,redo,connect,erase;
+    readonly ToolStripMenuItem exportPng,exportSvg;
+    readonly Label title,counts,guide,zoom;
+    readonly ToolTip tips=new ToolTip();
+    string file;
+    string untitled="Tek mi, çift mi?";
+    bool dirty;
+    static Color Dark=Color.FromArgb(28,49,51), Light=Color.FromArgb(243,246,245);
+    static Chart clip;
+
+    static Label Caption(string text,int size,bool bold,Color color){
+        return new Label{Text=text,AutoSize=false,Font=Style.Font(size,bold),ForeColor=color,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
+    }
+    Button ButtonFor(string text,Action action,int width,Color bg,Color fg,string tip){
+        var b=new Button{Text=text,Width=width,Height=34,FlatStyle=FlatStyle.Flat,BackColor=bg,ForeColor=fg,Font=Style.Font(13,true),Cursor=Cursors.Hand,UseVisualStyleBackColor=false,Margin=new Padding(3,0,3,0)};
+        b.FlatAppearance.BorderSize=0;b.FlatAppearance.BorderColor=bg;b.Click+=(s,e)=>action();tips.SetToolTip(b,tip);return b;
+    }
+    static void Put(Control parent,Control child,int x,int y,int w,int h){child.SetBounds(x,y,w,h);parent.Controls.Add(child);}
+    static Image Glyph(Shape shape){
+        var img=new Bitmap(38,26);
+        using(var g=Graphics.FromImage(img)){
+            g.SmoothingMode=SmoothingMode.AntiAlias;
+            SizeF s=Style.Size(shape);
+            float k=Math.Min(30f/s.Width,17f/s.Height),w=s.Width*k,h=s.Height*k;
+            var r=new RectangleF((38-w)/2,(26-h)/2,w,h);
+            using(var p=Style.Path(shape,r))using(var fill=new SolidBrush(Style.Fill[(int)shape]))using(var pen=new Pen(Style.Line[(int)shape],1.4f)){
+                g.FillPath(fill,p);g.DrawPath(pen,p);Style.Detail(g,pen,shape,r);
+            }
+        }
+        return img;
+    }
+    static ToolStripMenuItem Item(string text,EventHandler h){return new ToolStripMenuItem(text,null,h);}
+    static ToolStripMenuItem Item(string text,EventHandler h,Keys keys){return new ToolStripMenuItem(text,null,h,keys.ToString());}
+
+    public Editor(string initial){
+        Text="Chart Maker Osman";Font=Style.Font(14);BackColor=Color.White;
+        Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);StartPosition=FormStartPosition.CenterScreen;
+        AutoScaleMode=AutoScaleMode.None;MinimumSize=new Size(1120,660);AllowDrop=true;
+        var screen=Screen.PrimaryScreen.WorkingArea;
+        ClientSize=new Size(Math.Min(1240,screen.Width-32),Math.Min(790,screen.Height-58));
+
+        var top=new Panel{Dock=DockStyle.Top,Height=62,BackColor=Dark};
+        var brand=Caption("Chart Maker Osman",21,true,Color.White);Put(top,brand,17,9,220,44);
+        var files=new FlowLayoutPanel{Dock=DockStyle.Right,Width=390,Padding=new Padding(0,14,0,0),WrapContents=false};
+        files.Controls.Add(ButtonFor("▶  Çalıştır",()=>RunChart(true,false),95,Color.FromArgb(177,238,207),Dark,"Şemayı çalıştır (F5)"));
+        files.Controls.Add(ButtonFor("Adım adım",()=>RunChart(false,false),92,Color.FromArgb(52,78,78),Color.White,"Birer adım ilerle (F10)"));
+
+        var menu=new ContextMenuStrip();
+        menu.Items.Add(Item("Yeni şema   Ctrl+N",(s,e)=>NewChart()));
+        menu.Items.Add(Item("Şema aç…   Ctrl+O",(s,e)=>OpenDialog()));
+        menu.Items.Add(Item("Kaydet   Ctrl+S",(s,e)=>Save(false)));
+        menu.Items.Add(Item("Farklı kaydet…",(s,e)=>Save(true)));
+        menu.Items.Add(new ToolStripSeparator());
+        var templates=new ToolStripMenuItem("Şablonlar");
+        for(int i=0;i<Chart.TemplateNames().Length;i++){int which=i;templates.DropDownItems.Add(Item(Chart.TemplateNames()[i],(s,e)=>{if(Confirm())LoadChart(Chart.Template(which),null,Chart.TemplateNames()[which]);}));}
+        menu.Items.Add(templates);
+        menu.Items.Add(new ToolStripSeparator());
+        exportPng=Item("PNG olarak aktar…",(s,e)=>ExportPng());
+        exportSvg=Item("SVG olarak aktar…",(s,e)=>ExportSvg());
+        menu.Items.Add(exportPng);menu.Items.Add(exportSvg);
+        menu.Items.Add(Item("Yazdır…   Ctrl+P",(s,e)=>Print()));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(Item("Çıkış",(s,e)=>Close()));
+        var fileMenu=ButtonFor("Dosya ▾",delegate{},78,Dark,Color.White,"Dosya işlemleri");
+        fileMenu.Click+=(s,e)=>menu.Show(fileMenu,new Point(0,fileMenu.Height));
+        files.Controls.Add(fileMenu);
+        files.Controls.Add(ButtonFor("Kaydet",()=>Save(false),84,Color.FromArgb(52,78,78),Color.White,"Şemayı kaydet (Ctrl+S)"));
+        top.Controls.Add(files);
+
+        var bottom=new Panel{Dock=DockStyle.Bottom,Height=34,BackColor=Color.FromArgb(237,242,239)};
+        guide=Caption("",12,false,Style.Muted);guide.Dock=DockStyle.Fill;guide.Padding=new Padding(14,0,0,0);
+        counts=Caption("",12,true,Style.Muted);counts.Width=176;counts.Dock=DockStyle.Right;counts.TextAlign=ContentAlignment.MiddleCenter;
+        bottom.Controls.Add(guide);bottom.Controls.Add(counts);
+
+        var rail=new Panel{Dock=DockStyle.Left,Width=220,BackColor=Color.White};
+        var side=new Panel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=Color.White};
+        var links=new Panel{Dock=DockStyle.Bottom,Height=84,BackColor=Color.White};rail.Controls.Add(side);rail.Controls.Add(links);
+        Put(side,Caption("Şekiller",16,true,Style.Ink),16,12,180,26);
+        var palette=new[]{Shape.Start,Shape.End,Shape.Process,Shape.Decision,Shape.Data,Shape.ManualInput,Shape.Display,Shape.Document,Shape.Database,Shape.Preparation,Shape.Subprocess,Shape.Delay,Shape.Connector,Shape.ManualWork,Shape.OffPage,Shape.Note,Shape.Terminal};
+        var extra=new Panel{Visible=false};Put(side,extra,15,329,183,600);
+        for(int i=0;i<palette.Length;i++){
+            Shape k=palette[i];
+            var button=ButtonFor(Style.Bilingual(k),()=>{board.Add(k);board.Focus();},166,Light,Style.Ink,"Şemaya ekle");
+            button.Image=Glyph(k);button.ImageAlign=ContentAlignment.MiddleLeft;button.TextAlign=ContentAlignment.MiddleLeft;
+            button.TextImageRelation=TextImageRelation.ImageBeforeText;button.Padding=new Padding(7,0,0,0);
+            if(i<5)Put(side,button,15,48+i*48,183,45);else Put(extra,button,0,(i-5)*48,183,45);
+        }
+        var more=ButtonFor("Diğer şekiller  ▾",delegate{},183,Color.White,Style.Accent,"Kalan şekilleri göster");
+        more.Click+=(sender,args)=>{extra.Visible=!extra.Visible;more.Text=extra.Visible?"Diğer şekiller  ▴":"Diğer şekiller  ▾";if(!extra.Visible)side.AutoScrollPosition=Point.Empty;else side.ScrollControlIntoView(extra.Controls[0]);};
+        Put(side,more,15,290,183,34);
+        Put(links,Caption("Bağlantılar",16,true,Style.Ink),16,4,180,24);
+        connect=ButtonFor("Okla bağla",()=>{board.LinkMode(!board.Linking);board.Focus();},166,Light,Style.Ink,"İlk şekle, sonra hedef şekle tıkla (B)");
+        erase=ButtonFor("Ok sil",()=>{board.EraseMode();board.Focus();},183,Light,Style.Ink,"Silmek istediğin oka veya şekle tıkla");
+        Put(links,connect,15,35,89,34);Put(links,erase,109,35,89,34);
+
+
+        var body=new Panel{Dock=DockStyle.Fill,Padding=new Padding(1,0,0,0),BackColor=Color.FromArgb(218,227,222)};
+        var tools=new Panel{Dock=DockStyle.Top,Height=54,BackColor=Color.White};
+        title=Caption("",16,true,Style.Ink);title.Dock=DockStyle.Fill;title.Padding=new Padding(15,0,0,0);
+        var rightTools=new FlowLayoutPanel{Dock=DockStyle.Right,Width=244,WrapContents=false,Padding=new Padding(0,10,0,0)};
+        var alignMenu=new ContextMenuStrip();
+        alignMenu.Items.Add(Item("Sola hizala",(s,e)=>Align("left")));
+        alignMenu.Items.Add(Item("Yatay orta",(s,e)=>Align("hcenter")));
+        alignMenu.Items.Add(Item("Sağa hizala",(s,e)=>Align("right")));
+        alignMenu.Items.Add(new ToolStripSeparator());
+        alignMenu.Items.Add(Item("Üste hizala",(s,e)=>Align("top")));
+        alignMenu.Items.Add(Item("Dikey orta",(s,e)=>Align("vcenter")));
+        alignMenu.Items.Add(Item("Alta hizala",(s,e)=>Align("bottom")));
+        alignMenu.Items.Add(new ToolStripSeparator());
+        alignMenu.Items.Add(Item("Yatayda eşit aralık",(s,e)=>Distribute(true)));
+        alignMenu.Items.Add(Item("Dikeyde eşit aralık",(s,e)=>Distribute(false)));
+        alignMenu.Items.Add(new ToolStripSeparator());
+        alignMenu.Items.Add(Item("Otomatik düzenle",(s,e)=>AutoLayout()));
+        var alignButton=ButtonFor("Hizala ▾",delegate{},76,Light,Style.Ink,"Hizala ve dağıt");
+        alignButton.Click+=(s,e)=>alignMenu.Show(alignButton,new Point(0,alignButton.Height));
+        rightTools.Controls.Add(alignButton);
+        var viewMenu=new ContextMenuStrip();
+        var gridItem=new ToolStripMenuItem("Nokta ızgarası",null,(s,e)=>{ToggleGrid();RefreshState();});
+        gridItem.CheckOnClick=false;gridItem.Checked=board.ShowGrid;
+        var orthoItem=new ToolStripMenuItem("Köşeli oklar",null,(s,e)=>{board.Ortho=!board.Ortho;board.UpdateState();RefreshState();});
+        orthoItem.CheckOnClick=false;orthoItem.Checked=board.Ortho;
+        viewMenu.Items.Add(gridItem);viewMenu.Items.Add(orthoItem);
+        viewMenu.Items.Add(new ToolStripSeparator());
+        viewMenu.Items.Add(Item("Sorunları denetle",(s,e)=>Audit()));
+        viewMenu.Opening+=(s,e)=>{gridItem.Checked=board.ShowGrid;orthoItem.Checked=board.Ortho;};
+        var viewButton=ButtonFor("Görünüm ▾",delegate{},98,Light,Style.Ink,"Izgara, ok biçimi, denetim");
+        viewButton.Click+=(s,e)=>viewMenu.Show(viewButton,new Point(0,viewButton.Height));
+        rightTools.Controls.Add(viewButton);
+        var leftTools=new FlowLayoutPanel{Dock=DockStyle.Left,Width=264,WrapContents=false,Padding=new Padding(9,10,0,0)};
+        undo=ButtonFor("↶",()=>board.History(true),32,Light,Style.Ink,"Geri al (Ctrl+Z)");
+        redo=ButtonFor("↷",()=>board.History(false),32,Light,Style.Ink,"Yinele (Ctrl+Y)");
+        zoom=Caption("",13,true,Style.Ink);zoom.Size=new Size(44,34);zoom.Margin=Padding.Empty;zoom.TextAlign=ContentAlignment.MiddleCenter;
+        leftTools.Controls.Add(undo);leftTools.Controls.Add(redo);
+        leftTools.Controls.Add(ButtonFor("−",()=>ZoomBy(1/1.2f),28,Light,Style.Ink,"Uzaklaştır"));
+        leftTools.Controls.Add(zoom);
+        leftTools.Controls.Add(ButtonFor("+",()=>ZoomBy(1.2f),28,Light,Style.Ink,"Yakınlaştır"));
+        leftTools.Controls.Add(ButtonFor("Sığdır",board.Fit,58,Light,Style.Ink,"Tüm şemayı göster"));
+        tools.Controls.Add(title);tools.Controls.Add(rightTools);tools.Controls.Add(leftTools);
+
+        board.Dock=DockStyle.Fill;body.Controls.Add(board);body.Controls.Add(tools);
+        Controls.Add(body);Controls.Add(rail);Controls.Add(bottom);Controls.Add(top);
+
+        var context=new ContextMenuStrip();
+        context.Items.Add(Item("Düzenle   F2",(s,e)=>EditLabel()));
+        context.Items.Add(Item("Kopyala   Ctrl+C",(s,e)=>Copy()));
+        context.Items.Add(Item("Çoğalt   Ctrl+D",(s,e)=>board.Duplicate()));
+        context.Items.Add(Item("Sil   Delete",(s,e)=>board.Remove()));
+        context.Items.Add(new ToolStripSeparator());
+        var fillMenu=new ToolStripMenuItem("Dolgu rengi");
+        foreach(Color c in Style.Swatches){Color col=c;fillMenu.DropDownItems.Add(new ToolStripMenuItem(ColorLabel(col),Swatch(col),(s,e)=>ApplyFill(col)));}
+        fillMenu.DropDownItems.Add(new ToolStripSeparator());
+        fillMenu.DropDownItems.Add(Item("Varsayılan",(s,e)=>ResetFill()));
+        var strokeMenu=new ToolStripMenuItem("Çizgi rengi");
+        foreach(Color c in Style.InkSwatches){Color col=c;strokeMenu.DropDownItems.Add(new ToolStripMenuItem(ColorLabel(col),Swatch(col),(s,e)=>ApplyStroke(col)));}
+        strokeMenu.DropDownItems.Add(new ToolStripSeparator());
+        strokeMenu.DropDownItems.Add(Item("Varsayılan",(s,e)=>ResetStroke()));
+        var fontMenu=new ToolStripMenuItem("Yazı boyutu");
+        foreach(float f in new float[]{11,13,15,17,20,24}){float size=f;fontMenu.DropDownItems.Add(Item(((int)size).ToString(),(s,e)=>ApplyFont(size)));}
+        fontMenu.DropDownItems.Add(new ToolStripSeparator());
+        fontMenu.DropDownItems.Add(Item("Varsayılan",(s,e)=>ResetFontSize()));
+        var edgeMenu=new ToolStripMenuItem("Ok biçimi");
+        foreach(float w in new float[]{1,2,3,4}){float width=w;edgeMenu.DropDownItems.Add(Item(width+" px",(s,e)=>ApplyWidth(width)));}
+        edgeMenu.DropDownItems.Add(new ToolStripSeparator());
+        edgeMenu.DropDownItems.Add(Item("Kesikli çizgi",(s,e)=>ApplyDash(!(board.Wire!=null && board.Wire.Dashed))));
+        context.Items.Add(fillMenu);context.Items.Add(strokeMenu);context.Items.Add(fontMenu);context.Items.Add(edgeMenu);
+        context.Items.Add(new ToolStripSeparator());
+        context.Items.Add(Item("Sorunları denetle",(s,e)=>Audit()));
+        context.Opening+=(s,e)=>{
+            bool box=board.Sel.Count>0,wire=board.Wire!=null;
+            for(int i=0;i<4;i++)context.Items[i].Enabled=box||wire;
+            fillMenu.Enabled=box;fontMenu.Enabled=box;strokeMenu.Enabled=box||wire;edgeMenu.Enabled=wire;
+        };
+        board.ContextMenuStrip=context;
+
+        board.Changed+=delegate{dirty=true;RefreshState();};
+        board.State+=RefreshState;board.EditRequested+=EditLabel;
+        FormClosing+=(s,e)=>{if(!Confirm())e.Cancel=true;};
+        Shown+=(s,e)=>{board.Fit();board.Focus();if(initial=="--demo")BeginInvoke((Action)(()=>RunChart(true,true)));else if(!String.IsNullOrEmpty(initial))OpenFile(initial);};
+        DragEnter+=(s,e)=>{if(e.Data.GetDataPresent(DataFormats.FileDrop))e.Effect=DragDropEffects.Copy;};
+        DragDrop+=(s,e)=>{var dropped=(string[])e.Data.GetData(DataFormats.FileDrop);if(dropped!=null && dropped.Length>0)OpenFile(dropped[0]);};
+        RefreshState();
+    }
+
+    void RunChart(bool auto,bool demo){
+        if(board.Doc.Boxes.Count==0){MessageBox.Show(this,"Önce bir şekil ekle.","Çalıştır");return;}
+        var issues=Engine.Problems(board.Doc);
+        if(issues.Count>0){ShowIssues(issues,auto,demo);return;}
+        RunNow(auto,demo);
+    }
+    void RunNow(bool auto,bool demo){
+        using(var runner=new Runner(board.Doc.Copy(),auto,demo)){
+            runner.ShowDialog(this);
+            if(runner.Fault!=null){board.Reveal(runner.Fault);EditLabel();}
+        }
+    }
+    // Up-front report: every shape that would stop the run, with the shape
+    // selected behind the dialog so "Düzenle" lands on the right box.
+    void ShowIssues(List<Engine.Issue> issues,bool auto,bool demo){
+        using(var d=new Form{Text="Şemayı kontrol et",ClientSize=new Size(560,398),FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,StartPosition=FormStartPosition.CenterParent,Font=Font,BackColor=Color.White}){
+            Put(d,Caption(issues.Count==1?"1 sorun bulundu":issues.Count+" sorun bulundu",17,true,Style.Ink),18,14,520,30);
+            Put(d,Caption("Aşağıdaki şekiller çalışmayı durdurur. Satıra çift tıkla, şekil açılır.",12,false,Style.Muted),18,44,520,22);
+            var list=new ListBox{BorderStyle=BorderStyle.FixedSingle,Font=Style.Font(13),IntegralHeight=false};
+            foreach(var i in issues)list.Items.Add((i.Box==null?"Şema":Engine.Name(i.Box))+"   —   "+i.Text);
+            Put(d,list,18,70,524,250);
+            int index=0;
+            Action edit=()=>{
+                if(index<0||index>=issues.Count)return;
+                var box=issues[index].Box;
+                if(box==null){MessageBox.Show(d,"Bu sorun tek bir şekle bağlı değil. Şemayı düzenle.","Şemayı kontrol et");return;}
+                d.DialogResult=DialogResult.OK;d.Close();
+                board.Reveal(box);EditLabel();
+            };
+            list.SelectedIndexChanged+=(s,e)=>{if(list.SelectedIndex>=0)index=list.SelectedIndex;};
+            list.DoubleClick+=(s,e)=>edit();
+            var fix=ButtonFor("Şekli düzenle",edit,116,Color.FromArgb(177,238,207),Dark,"Seçili sorunun şeklini aç");
+            var anyway=ButtonFor("Yine de çalıştır",()=>{d.DialogResult=DialogResult.OK;d.Close();RunNow(auto,demo);},128,Light,Style.Ink,"Kuralları atlayıp çalıştır");
+            var close=ButtonFor("Kapat",()=>{d.DialogResult=DialogResult.Cancel;d.Close();},80,Light,Style.Ink,"Kapat");
+            Put(d,fix,18,332,116,32);Put(d,anyway,142,332,128,32);Put(d,close,462,332,80,32);
+            d.AcceptButton=fix;d.CancelButton=close;
+            d.Shown+=(s,e)=>{if(list.Items.Count>0)list.SelectedIndex=0;};
+            d.ShowDialog(this);
+        }
+    }
+    void Audit(){
+        var issues=Engine.Problems(board.Doc);
+        if(issues.Count==0){MessageBox.Show(this,"Şema temiz. Çalıştırmaya hazır.","Sorunları denetle",MessageBoxButtons.OK,MessageBoxIcon.Information);return;}
+        ShowIssues(issues,true,false);
+    }
+    void ZoomBy(float factor){board.ScaleAt(factor,new Point(board.Width/2,board.Height/2));}
+    void ToggleGrid(){board.ShowGrid=!board.ShowGrid;board.UpdateState();}
+
+    void RefreshState(){
+        string name=file==null?untitled:Path.GetFileNameWithoutExtension(file);
+        title.Text=name+(dirty?" *":"");
+        string caption=title.Text+" — Chart Maker Osman";
+        if(Text!=caption)Text=caption;
+        counts.Text=board.Doc.Boxes.Count+" şekil   ·   "+board.Doc.Edges.Count+" ok";
+        zoom.Text="%"+Math.Round(board.Zoom*100);
+        undo.Enabled=board.CanUndo;redo.Enabled=board.CanRedo;
+        // Style panel appears only when there is something to style, so the
+        // canvas keeps the full width while drawing.
+        exportPng.Enabled=exportSvg.Enabled=board.Doc.Boxes.Count>0;
+        connect.BackColor=board.Linking?Style.Accent:Light;connect.ForeColor=board.Linking?Color.White:Style.Ink;
+        erase.BackColor=board.Erasing?Style.Accent:Light;erase.ForeColor=board.Erasing?Color.White:Style.Ink;
+        guide.Text=board.Erasing?"Silmek istediğin oka veya şekle tıkla.    Esc · İptal":
+            board.Linking?(board.Source==null?"Okun başlayacağı şekle tıkla.    Esc  ·  İptal":"Okun gideceği şekle tıkla.    Esc  ·  İptal"):
+            board.Sel.Count>1?board.Sel.Count+" şekil seçili. Sürükleyerek birlikte taşı.":
+            "Çift tıkla: düzenle.  Sürükle: taşı.  Köşeden çek: boyutlandır.  Del: sil.";
+    }
+
+    void ApplyFill(Color c){if(board.Sel.Count==0)return;board.Modify(delegate{foreach(var b in board.Sel)b.Fill=c.ToArgb();});}
+    void ApplyStroke(Color c){
+        if(board.Sel.Count>0)board.Modify(delegate{foreach(var b in board.Sel)b.Stroke=c.ToArgb();});
+        else if(board.Wire!=null){var w=board.Wire;board.Modify(delegate{w.Stroke=c.ToArgb();});}
+    }
+    void ApplyWidth(float w){if(board.Wire==null)return;var e=board.Wire;board.Modify(delegate{e.Width=w;});}
+    void ApplyDash(bool on){if(board.Wire==null)return;var e=board.Wire;board.Modify(delegate{e.Dashed=on;});}
+    void ApplyFont(float f){if(board.Sel.Count==0)return;board.Modify(delegate{foreach(var b in board.Sel)b.FontSize=f;});}
+    void ResetFormat(){
+        if(board.Sel.Count>0)board.Modify(delegate{foreach(var b in board.Sel){b.Fill=-1;b.Stroke=-1;b.FontSize=0;}});
+        else if(board.Wire!=null){var e=board.Wire;board.Modify(delegate{e.Stroke=-1;e.Width=0;e.Dashed=false;});}
+    }
+    void Align(string mode){if(board.Sel.Count<2)return;var pick=board.Sel.ToList();board.Modify(delegate{Arrange.Align(pick,mode);});}
+    void Distribute(bool horizontal){if(board.Sel.Count<3)return;var pick=board.Sel.ToList();board.Modify(delegate{Arrange.Distribute(pick,horizontal);});}
+    void AutoLayout(){if(board.Doc.Boxes.Count<2)return;board.Modify(delegate{Arrange.Auto(board.Doc);});board.Fit();}
+
+    void Copy(){
+        if(board.Sel.Count==0)return;
+        clip=board.Doc.Fragment(board.Sel,0,0);
+        guide.Text=clip.Boxes.Count+" şekil kopyalandı.    Ctrl+V ile yapıştır.";
+    }
+    void Paste(){if(clip==null)return;board.Paste(clip);}
+
+    static Image Swatch(Color c){
+        var bmp=new Bitmap(16,16);
+        using(var g=Graphics.FromImage(bmp)){
+            using(var fill=new SolidBrush(c))g.FillRectangle(fill,1,1,14,14);
+            using(var line=new Pen(Color.FromArgb(150,158,156)))g.DrawRectangle(line,0,0,15,15);
+        }
+        return bmp;
+    }
+    static string ColorLabel(Color c){
+        if(c.GetSaturation()<.10f)return c.GetBrightness()>.92f?"Beyaz":c.GetBrightness()<.35f?"Koyu gri":"Gri";
+        int h=(int)c.GetHue();
+        if(h<15||h>=345)return "Kırmızı";
+        if(h<45)return "Turuncu";
+        if(h<70)return "Sarı";
+        if(h<160)return "Yeşil";
+        if(h<200)return "Turkuaz";
+        if(h<260)return "Mavi";
+        if(h<320)return "Mor";
+        return "Pembe";
+    }
+    void ResetFill(){if(board.Sel.Count==0)return;board.Modify(delegate{foreach(var b in board.Sel)b.Fill=-1;});}
+    void ResetStroke(){
+        if(board.Sel.Count>0)board.Modify(delegate{foreach(var b in board.Sel)b.Stroke=-1;});
+        else if(board.Wire!=null){var e=board.Wire;board.Modify(delegate{e.Stroke=-1;});}
+    }
+    void ResetFontSize(){if(board.Sel.Count==0)return;board.Modify(delegate{foreach(var b in board.Sel)b.FontSize=0;});}
+
+    void EditLabel(){
+        Box b=board.Selected;Edge edge=board.Wire;if(b==null && edge==null)return;
+        string old=b!=null?b.Label:edge.Label;
+        bool delay=b!=null && b.Kind==Shape.Delay;
+        bool varName=b!=null && (b.Kind==Shape.Data || b.Kind==Shape.ManualInput);
+        bool presets=b!=null && !delay && !varName && Engine.HasRule(b.Kind);
+        bool rule=b!=null && (delay || varName || presets);
+        int height=presets?452:(rule?266:150);
+        using(var d=new Form{Text=b!=null?Style.Names[(int)b.Kind]:"Ok etiketi",ClientSize=new Size(435,height),FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,StartPosition=FormStartPosition.CenterParent,Font=Font,BackColor=Color.White}){
+            var input=new TextBox{Text=old,Multiline=true,ScrollBars=ScrollBars.Vertical,AcceptsReturn=true};
+            var ok=new Button{Text="Uygula",DialogResult=DialogResult.OK};
+            var cancel=new Button{Text="Vazgeç",DialogResult=DialogResult.Cancel};
+            var seconds=new NumericUpDown{Minimum=0,Maximum=86400,DecimalPlaces=3,Increment=0.1m,Value=delay?b.DelaySeconds:1};
+            var outputMode=new CheckBox{Text="Çıktı olarak kullan",Checked=varName && b.DataOutput};
+            var formula=new TextBox{Text=b==null?"":(b.Rule??""),Font=Style.Font(13)};
+            string generated="";
+            if(presets){
+                int picked;decimal number;string variableName;
+                bool matched=Engine.MatchPreset(b.Kind,b.Rule??"",b.Label??"",out picked,out number,out variableName);
+                var list=Engine.Presets(b.Kind);
+                bool asksValue=b.Kind==Shape.Display;
+
+                Put(d,Caption("Kutuda ne yazsın?",13,true,Style.Muted),15,10,300,18);
+                Put(d,input,15,30,404,46);
+
+                var presetBox=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Font=Style.Font(14)};
+                foreach(var p in list)presetBox.Items.Add(p.Name);
+                presetBox.SelectedIndex=matched?picked:0;
+                var variable=new TextBox{Text=matched?variableName:Engine.GuessVariable(b.Kind,b.Rule??""),Font=Style.Font(13)};
+                var amount=new NumericUpDown{Minimum=-1000000,Maximum=1000000,DecimalPlaces=0,Font=Style.Font(15),
+                    Value=matched?Math.Max(-1000000m,Math.Min(1000000m,number)):list[0].Default};
+
+                int top=90;
+                var valueCap=Caption("Hangi değeri yazayım?",13,true,Style.Muted);
+                if(asksValue){
+                    Put(d,valueCap,15,top,404,18);Put(d,variable,15,top+20,220,27);
+                    top+=54;
+                }
+                Put(d,Caption("Ne yapsın?",14,true,Style.Ink),15,top,300,20);
+                Put(d,presetBox,15,top+22,404,28);
+                top+=58;
+                var amountCap=Caption("Kaç?",14,true,Style.Ink);
+                Put(d,amountCap,15,top,120,20);Put(d,amount,15,top+22,130,32);
+
+                var big=Caption("",15,true,Style.Ink);
+                var small=Caption("",12,false,Style.Muted);
+                var preview=new Panel{BackColor=Color.FromArgb(240,246,244),BorderStyle=BorderStyle.FixedSingle};
+                preview.Controls.Add(big);preview.Controls.Add(small);
+                big.SetBounds(12,9,376,24);small.SetBounds(12,35,376,22);
+                var advanced=new CheckBox{Text="Kendim yazacağım",Font=Style.Font(12),ForeColor=Style.Muted};
+                var hint=Caption("",12,false,Style.Muted);
+                formula.Multiline=true;
+
+                Put(d,preview,15,0,404,64);Put(d,formula,15,0,404,64);formula.Visible=false;
+                Put(d,advanced,15,0,300,22);Put(d,hint,15,0,404,44);
+                Put(d,cancel,224,0,90,32);Put(d,ok,327,0,92,32);
+
+                bool amountShown=false;
+                Action place=delegate{
+                    int previewTop=top+(amountShown?64:8);
+                    preview.Top=formula.Top=previewTop;
+                    advanced.Top=previewTop+72;
+                    hint.Top=previewTop+96;
+                    int buttons=previewTop+(advanced.Checked?148:100);
+                    cancel.Top=ok.Top=buttons;
+                    d.ClientSize=new Size(435,buttons+50);
+                };
+                Action sync=delegate{
+                    var p=list[presetBox.SelectedIndex<0?0:presetBox.SelectedIndex];
+                    bool adv=advanced.Checked;
+                    presetBox.Enabled=!adv;variable.Enabled=!adv;
+                    amount.Enabled=!adv && p.UsesNumber;
+                    amountShown=!adv && p.UsesNumber;
+                    amount.Visible=amountCap.Visible=amountShown;
+                    valueCap.Visible=variable.Visible=asksValue && !adv;
+                    generated=adv?formula.Text.Trim():Engine.Generate(p,variable.Text,amount.Value,b.Label);
+                    formula.Visible=adv;preview.Visible=!adv;hint.Visible=adv;
+                    big.Text=adv?"Kendi kuralın":Engine.Sentence(p,amount.Value);
+                    small.Text=adv?"":Engine.Preview(b.Kind,generated,7m);
+                    hint.Text=adv?Engine.Help(b.Kind):"";
+                    place();
+                };
+                presetBox.SelectedIndexChanged+=(s,e)=>sync();
+                variable.TextChanged+=(s,e)=>sync();
+                amount.ValueChanged+=(s,e)=>sync();
+                advanced.CheckedChanged+=(s,e)=>sync();
+                formula.TextChanged+=(s,e)=>sync();
+                sync();
+            }else{
+                Put(d,input,15,17,404,56);
+                if(delay){
+                    Put(d,Caption("Bekleme süresi (saniye)",14,true,Style.Ink),15,86,404,23);
+                    Put(d,seconds,15,114,185,30);
+                    Put(d,Caption("Örneğin 0,5 saniye yarım saniye bekletir.",13,false,Style.Muted),15,148,398,36);
+                }else if(varName){
+                    if(b.Kind==Shape.Data)Put(d,outputMode,15,84,404,25);
+                    var hint=Caption("",13,false,Style.Muted);
+                    Action hints=()=>hint.Text=(b.Kind==Shape.Data && outputMode.Checked)?Engine.Help(Shape.Display):Engine.Help(Shape.Data);
+                    outputMode.CheckedChanged+=(s,e)=>hints();hints();
+                    Put(d,formula,15,114,404,27);Put(d,hint,15,146,400,58);
+                }
+            }
+            if(!presets){int y=rule?218:101;Put(d,cancel,224,y,90,32);Put(d,ok,327,y,92,32);d.ClientSize=new Size(435,y+50);}
+            d.AcceptButton=ok;d.CancelButton=cancel;
+            d.Shown+=(s,e)=>{input.Focus();input.SelectAll();};
+            if(d.ShowDialog(this)==DialogResult.OK){
+                string value=input.Text;
+                string newRule=presets?generated:formula.Text.Trim();
+                bool changed=input.Text!=old || (delay && seconds.Value!=b.DelaySeconds) || (varName && outputMode.Checked!=b.DataOutput) || (b!=null && !delay && newRule!=(b.Rule??""));
+                if(changed)board.Modify(delegate{
+                    if(b!=null){b.Label=value;if(delay)b.DelaySeconds=seconds.Value;else if(rule)b.Rule=newRule;if(varName)b.DataOutput=outputMode.Checked;}
+                    else edge.Label=value;
+                });
+            }
+        }
+    }
+
+    void LoadChart(Chart chart,string path,string name){file=path;untitled=name;dirty=false;board.Reset(chart);RefreshState();}
+    void NewChart(){if(Confirm())LoadChart(new Chart(),null,"Adsız şema");}
+    bool Confirm(){
+        if(!dirty)return true;
+        var result=MessageBox.Show(this,"Değişiklikler kaydedilsin mi?","Chart Maker Osman",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question);
+        return result==DialogResult.No || (result==DialogResult.Yes && Save(false));
+    }
+    void Error(string action,Exception ex){MessageBox.Show(this,action+"\n\n"+ex.GetBaseException().Message,"Chart Maker Osman",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+    const string Filter="Akış şeması (*.akis)|*.akis";
+    bool Save(bool choose){
+        string path=file;
+        if(path==null || choose)using(var d=new SaveFileDialog{Filter=Filter,DefaultExt="akis",AddExtension=true,FileName=file==null?"Akış şeması":Path.GetFileName(file)}){
+            if(d.ShowDialog(this)!=DialogResult.OK)return false;path=d.FileName;}
+        try{board.Doc.Save(path);file=path;dirty=false;RefreshState();return true;}
+        catch(Exception ex){Error("Şema kaydedilemedi.",ex);return false;}
+    }
+    void OpenFile(string path){
+        if(!File.Exists(path))return;
+        try{var chart=Chart.Open(path);if(Confirm())LoadChart(chart,path,"");}
+        catch(Exception ex){Error("Şema açılamadı.",ex);}
+    }
+    void OpenDialog(){using(var d=new OpenFileDialog{Filter=Filter})if(d.ShowDialog(this)==DialogResult.OK)OpenFile(d.FileName);}
+    void ExportPng(){
+        if(board.Doc.Boxes.Count==0)return;
+        using(var d=new SaveFileDialog{Filter="PNG görüntüsü (*.png)|*.png",DefaultExt="png",FileName=file==null?"Akış şeması":Path.GetFileNameWithoutExtension(file)}){
+            if(d.ShowDialog(this)==DialogResult.OK)try{board.Export(d.FileName);}catch(Exception ex){Error("Görüntü kaydedilemedi.",ex);}
+        }
+    }
+    void ExportSvg(){
+        if(board.Doc.Boxes.Count==0)return;
+        using(var d=new SaveFileDialog{Filter="SVG çizimi (*.svg)|*.svg",DefaultExt="svg",FileName=file==null?"Akış şeması":Path.GetFileNameWithoutExtension(file)}){
+            if(d.ShowDialog(this)==DialogResult.OK)try{Svg.Save(board.Doc,d.FileName);}catch(Exception ex){Error("SVG kaydedilemedi.",ex);}
+        }
+    }
+    void Print(){
+        if(board.Doc.Boxes.Count==0)return;
+        try{
+            using(var doc=new PrintDocument())
+            using(var dlg=new PrintDialog{Document=doc,UseEXDialog=true}){
+                doc.DocumentName=file==null?"Akış şeması":Path.GetFileName(file);
+                doc.PrintPage+=(s,e)=>{
+                    var r=board.Doc.Bounds();r.Inflate(30,30);
+                    var m=e.MarginBounds;
+                    float scale=Math.Min(m.Width/r.Width,m.Height/r.Height);
+                    e.Graphics.TranslateTransform(m.X+(m.Width-r.Width*scale)/2,m.Y+(m.Height-r.Height*scale)/2);
+                    e.Graphics.ScaleTransform(scale,scale);
+                    e.Graphics.TranslateTransform(-r.X,-r.Y);
+                    board.DrawDoc(e.Graphics,false);
+                    e.HasMorePages=false;
+                };
+                if(dlg.ShowDialog(this)==DialogResult.OK)doc.Print();
+            }
+        }catch(Exception ex){Error("Yazdırılamadı.",ex);}
+    }
+
+    bool Editing {get{var c=ActiveControl;return c is NumericUpDown || c is TextBoxBase;}}
+
+    protected override bool ProcessCmdKey(ref Message msg,Keys key){
+        if(Editing && (key==Keys.Left||key==Keys.Right||key==Keys.Up||key==Keys.Down||key==Keys.Delete||key==(Keys.Control|Keys.C)||key==(Keys.Control|Keys.V)||key==(Keys.Control|Keys.A)))
+            return base.ProcessCmdKey(ref msg,key);
+        switch(key){
+            case Keys.F5:RunChart(true,false);return true;
+            case Keys.F10:RunChart(false,false);return true;
+            case Keys.Control|Keys.S:Save(false);return true;
+            case Keys.Control|Keys.Shift|Keys.S:Save(true);return true;
+            case Keys.Control|Keys.N:NewChart();return true;
+            case Keys.Control|Keys.O:OpenDialog();return true;
+            case Keys.Control|Keys.P:Print();return true;
+            case Keys.Control|Keys.Z:board.History(true);return true;
+            case Keys.Control|Keys.Y:case Keys.Control|Keys.Shift|Keys.Z:board.History(false);return true;
+            case Keys.Control|Keys.C:Copy();return true;
+            case Keys.Control|Keys.V:Paste();return true;
+            case Keys.Control|Keys.D:board.Duplicate();return true;
+            case Keys.Control|Keys.A:board.SelectAll();return true;
+            case Keys.Control|Keys.D0:board.ZoomTo(1);return true;
+            case Keys.B:board.LinkMode(!board.Linking);return true;
+            case Keys.G:ToggleGrid();return true;
+            case Keys.Escape:board.LinkMode(false);board.ClearSel();return true;
+            case Keys.Delete:board.Remove();return true;
+            case Keys.F2:EditLabel();return true;
+            case Keys.Left:board.Nudge((ModifierKeys&Keys.Shift)==Keys.Shift?-10:-1,0);return true;
+            case Keys.Right:board.Nudge((ModifierKeys&Keys.Shift)==Keys.Shift?10:1,0);return true;
+            case Keys.Up:board.Nudge(0,(ModifierKeys&Keys.Shift)==Keys.Shift?-10:-1);return true;
+            case Keys.Down:board.Nudge(0,(ModifierKeys&Keys.Shift)==Keys.Shift?10:1);return true;
+        }
+        return base.ProcessCmdKey(ref msg,key);
+    }
+}
+static class Program{
+    [STAThread] static void Main(string[] args){Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);Application.Run(new Editor(args.Length==1?args[0]:null));}
+}
+}

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="556" height="644" viewBox="-278 -71 556 644">
+<rect x="-278" y="-71" width="556" height="644" fill="#ffffff"/>
+<path d="M0,30.5 L0,84.5" fill="none" stroke="#53636E" stroke-width="2"/>
+<polygon points="0,84.5 5,73.5 -5,73.5" fill="#53636E"/>
+<path d="M0,146.5 L0,196.5" fill="none" stroke="#53636E" stroke-width="2"/>
+<polygon points="0,196.5 5,185.5 -5,185.5" fill="#53636E"/>
+<path d="M-34.76,274.5 L-119.1,348.5" fill="none" stroke="#53636E" stroke-width="2"/>
+<polygon points="-119.1,348.5 -107.53,345 -114.13,337.49" fill="#53636E"/>
+<rect x="-98.93" y="300.5" width="44" height="22" fill="#ffffff"/>
+<text x="-76.93" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#1D2837" text-anchor="middle"><tspan x="-76.93" y="311.5" dominant-baseline="middle">Evet</tspan></text>
+<path d="M34.76,274.5 L119.1,348.5" fill="none" stroke="#53636E" stroke-width="2"/>
+<polygon points="119.1,348.5 114.13,337.49 107.53,345" fill="#53636E"/>
+<rect x="54.93" y="300.5" width="44" height="22" fill="#ffffff"/>
+<text x="76.93" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#1D2837" text-anchor="middle"><tspan x="76.93" y="311.5" dominant-baseline="middle">Hayır</tspan></text>
+<path d="M-116.25,410.5 L-40.02,470.5" fill="none" stroke="#53636E" stroke-width="2"/>
+<polygon points="-40.02,470.5 -45.57,459.77 -51.76,467.63" fill="#53636E"/>
+<path d="M116.25,410.5 L40.02,470.5" fill="none" stroke="#53636E" stroke-width="2"/>
+<polygon points="40.02,470.5 51.76,467.63 45.57,459.77" fill="#53636E"/>
+<rect x="-83" y="-31" width="166" height="62" rx="31" ry="31" fill="#F0FFF0" stroke="#2E8B57" stroke-width="1.6" stroke-linejoin="round"/>
+<text x="0" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="600" fill="#1D2837" text-anchor="middle"><tspan x="0" y="-9.15" dominant-baseline="middle">Başlangıç</tspan><tspan x="0" y="9.15" dominant-baseline="middle">Start</tspan></text>
+<polygon points="-59.76,85 83,85 59.76,147 -83,147" fill="#E7E0FB" stroke="#7B60A7" stroke-width="1.6" stroke-linejoin="round"/>
+<text x="0" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="600" fill="#1D2837" text-anchor="middle"><tspan x="0" y="116" dominant-baseline="middle">Bir sayı gir</tspan></text>
+<polygon points="0,196 98,244 0,292 -98,244" fill="#FFEBC1" stroke="#A97424" stroke-width="1.6" stroke-linejoin="round"/>
+<text x="0" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="600" fill="#1D2837" text-anchor="middle"><tspan x="0" y="234.85" dominant-baseline="middle">Sayı çift</tspan><tspan x="0" y="253.15" dominant-baseline="middle">mi?</tspan></text>
+<path d="M-238,380 L-218.08,349 L-103,349 A31,31 0 0 1 -103,411 L-218.08,411 Z" fill="#E0FFFF" stroke="#008080" stroke-width="1.6" stroke-linejoin="round"/>
+<text x="-156.66" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="600" fill="#1D2837" text-anchor="middle"><tspan x="-156.66" y="380" dominant-baseline="middle">“Çift” yaz</tspan></text>
+<path d="M72,380 L91.92,349 L207,349 A31,31 0 0 1 207,411 L91.92,411 Z" fill="#E0FFFF" stroke="#008080" stroke-width="1.6" stroke-linejoin="round"/>
+<text x="153.34" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="600" fill="#1D2837" text-anchor="middle"><tspan x="153.34" y="380" dominant-baseline="middle">“Tek” yaz</tspan></text>
+<rect x="-83" y="471" width="166" height="62" rx="31" ry="31" fill="#FFE4E1" stroke="#CD5C5C" stroke-width="1.6" stroke-linejoin="round"/>
+<text x="0" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="600" fill="#1D2837" text-anchor="middle"><tspan x="0" y="492.85" dominant-baseline="middle">Bitiş</tspan><tspan x="0" y="511.15" dominant-baseline="middle">End</tspan></text>
+</svg>

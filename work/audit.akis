@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<Chart xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Boxes>
+    <Box>
+      <Id>d8a004ff3626416faac87c1203929e02</Id>
+      <Kind>Start</Kind>
+      <X>0</X>
+      <Y>-150</Y>
+      <Label>Start</Label>
+      <Rule />
+      <DelaySeconds>1</DelaySeconds>
+      <DataOutput>false</DataOutput>
+    </Box>
+    <Box>
+      <Id>3d00577b694d4ffb9fd0f2c95e02eaf4</Id>
+      <Kind>End</Kind>
+      <X>0</X>
+      <Y>150</Y>
+      <Label>End</Label>
+      <Rule />
+      <DelaySeconds>1</DelaySeconds>
+      <DataOutput>false</DataOutput>
+    </Box>
+  </Boxes>
+  <Edges>
+    <Edge>
+      <From>d8a004ff3626416faac87c1203929e02</From>
+      <To>3d00577b694d4ffb9fd0f2c95e02eaf4</To>
+      <Label />
+    </Edge>
+  </Edges>
+</Chart>
