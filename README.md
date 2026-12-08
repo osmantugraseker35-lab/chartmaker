@@ -12,12 +12,12 @@ Bu proje açık kaynaktır (MIT Lisans). İstediğin gibi değiştirebilir, dağ
 
 ## Derleme (gerekirse)
 
-PowerShell'de, `ChartMaker/` klasöründe:
+PowerShell'de, proje dosyalarının bulunduğu klasörde:
 
 ```
 $csc="C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $srcs="Model.cs","Engine.cs","Layout.cs","Svg.cs","Board.cs","Runner.cs","App.cs"
-& $csc /nologo /target:winexe /out:ChartMakerOsman.exe /optimize+ /win32icon:app.ico /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Xml.dll /reference:System.Linq.dll $srcs
+& $csc /nologo /codepage:65001 /target:winexe /out:ChartMakerOsman.exe /optimize+ /win32icon:app.ico /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Xml.dll @srcs
 ```
 
 ## Dosyalar
