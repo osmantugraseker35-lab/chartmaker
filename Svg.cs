@@ -123,7 +123,6 @@ static class Svg {
             }
             if (e.Label.Length > 0) {
                 var label = Board.LabelAnchor(pts);float mx = label.X, my = label.Y;
-                sb.Append("<rect x=\"").Append(N(mx - 22)).Append("\" y=\"").Append(N(my - 11)).Append("\" width=\"44\" height=\"22\" fill=\"#ffffff\"/>\n");
                 Text(sb, e.Label, new RectangleF(mx - 40, my - 11, 80, 22), 13, true, Hex(Color.FromArgb(29, 40, 55)));
             }
         }
