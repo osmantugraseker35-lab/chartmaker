@@ -11,7 +11,7 @@ using System.Reflection;
 [assembly:AssemblyTitle("Chart Maker Osman")]
 [assembly:AssemblyProduct("Chart Maker Osman")]
 [assembly:AssemblyDescription("Türkçe akış şeması düzenleyicisi")]
-[assembly:AssemblyVersion("3.0.0.0")]
+[assembly:AssemblyVersion("3.1.0.0")]
 
 namespace Akis {
 class Editor:Form {
@@ -52,7 +52,7 @@ class Editor:Form {
 
     public Editor(string initial){
         Text="Chart Maker Osman";Font=Style.Font(14);BackColor=Color.White;
-        Icon=SystemIcons.Application;StartPosition=FormStartPosition.CenterScreen;
+        Icon=Program.WindowIcon;StartPosition=FormStartPosition.CenterScreen;
         AutoScaleMode=AutoScaleMode.None;MinimumSize=new Size(1120,660);AllowDrop=true;
         var screen=Screen.PrimaryScreen.WorkingArea;
         ClientSize=new Size(Math.Min(1240,screen.Width-32),Math.Min(790,screen.Height-58));
@@ -71,7 +71,7 @@ class Editor:Form {
         menu.Items.Add(new ToolStripSeparator());
         var templates=new ToolStripMenuItem("Şablonlar");
         for(int i=0;i<Chart.TemplateNames().Length;i++){int which=i;templates.DropDownItems.Add(Item(Chart.TemplateNames()[i],(s,e)=>{if(Confirm())LoadChart(Chart.Template(which),null,Chart.TemplateNames()[which]);}));}
-        menu.Items.Add(templates);
+        menu.Items.Add(templates);menu.Items.Add(Item("Test senaryoları…",(s,e)=>LessonExamples.TestDialog(this,board.Doc)));
         menu.Items.Add(new ToolStripSeparator());
         exportPng=Item("PNG olarak aktar…",(s,e)=>ExportPng());
         exportSvg=Item("SVG olarak aktar…",(s,e)=>ExportSvg());
@@ -94,8 +94,8 @@ class Editor:Form {
         var side=new Panel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=Color.White};
         var links=new Panel{Dock=DockStyle.Bottom,Height=84,BackColor=Color.White};rail.Controls.Add(side);rail.Controls.Add(links);
         Put(side,Caption("Şekiller",16,true,Style.Ink),16,12,180,26);
-        var palette=new[]{Shape.Start,Shape.End,Shape.Process,Shape.Decision,Shape.Data,Shape.ManualInput,Shape.Display,Shape.Document,Shape.Database,Shape.Preparation,Shape.Subprocess,Shape.Delay,Shape.Connector,Shape.ManualWork,Shape.OffPage,Shape.Note,Shape.Terminal};
-        var extra=new Panel{Visible=false};Put(side,extra,15,329,183,600);
+        var palette=new[]{Shape.Start,Shape.End,Shape.Process,Shape.Decision,Shape.Data,Shape.ManualInput,Shape.Display,Shape.Document,Shape.Database,Shape.Preparation,Shape.Subprocess,Shape.Delay,Shape.Connector,Shape.ManualWork,Shape.OffPage,Shape.Note,Shape.Loop,Shape.Function,Shape.Window};
+        var extra=new Panel{Visible=false};Put(side,extra,15,329,183,(palette.Length-5)*48);
         for(int i=0;i<palette.Length;i++){
             Shape k=palette[i];
             var button=ButtonFor(Style.Bilingual(k),()=>{board.Add(k);EditLabel();board.Focus();},166,Light,Style.Ink,"Şemaya ekle");
@@ -135,7 +135,7 @@ class Editor:Form {
         var viewMenu=new ContextMenuStrip();
         var gridItem=new ToolStripMenuItem("Nokta ızgarası",null,(s,e)=>{ToggleGrid();RefreshState();});
         gridItem.CheckOnClick=false;gridItem.Checked=board.ShowGrid;
-        var orthoItem=new ToolStripMenuItem("Köşeli oklar",null,(s,e)=>{board.Ortho=!board.Ortho;board.UpdateState();RefreshState();});
+        var orthoItem=new ToolStripMenuItem("Köşeli oklar",null,(s,e)=>{board.Modify(()=>board.Ortho=!board.Ortho);});
         orthoItem.CheckOnClick=false;orthoItem.Checked=board.Ortho;
         viewMenu.Items.Add(gridItem);viewMenu.Items.Add(orthoItem);
         viewMenu.Items.Add(new ToolStripSeparator());
@@ -183,9 +183,11 @@ class Editor:Form {
         context.Items.Add(fillMenu);context.Items.Add(strokeMenu);context.Items.Add(fontMenu);context.Items.Add(edgeMenu);
         context.Items.Add(new ToolStripSeparator());
         context.Items.Add(Item("Sorunları denetle",(s,e)=>Audit()));
+        var breakpoint=Item("Bu adımda duraklat",(s,e)=>{var selected=board.Selected;if(selected!=null)board.Modify(()=>selected.Breakpoint=!selected.Breakpoint);});context.Items.Add(breakpoint);
         context.Opening+=(s,e)=>{
             bool box=board.Sel.Count>0,wire=board.Wire!=null;
             for(int i=0;i<4;i++)context.Items[i].Enabled=box||wire;
+            breakpoint.Enabled=board.Selected!=null;breakpoint.Checked=board.Selected!=null && board.Selected.Breakpoint;
             fillMenu.Enabled=box;fontMenu.Enabled=box;strokeMenu.Enabled=box||wire;edgeMenu.Enabled=wire;
         };
         board.ContextMenuStrip=context;
@@ -263,10 +265,10 @@ class Editor:Form {
         guide.Text=board.Erasing?"Silmek istediğin oka veya şekle tıkla.    Esc · İptal":
             board.Linking?(board.Source==null?"Okun başlayacağı şekle tıkla.    Esc  ·  İptal":"Okun gideceği şekle tıkla.    Esc  ·  İptal"):
             board.Sel.Count>1?board.Sel.Count+" şekil seçili. Sürükleyerek birlikte taşı.":
-            "Çift tıkla: düzenle.  Sürükle: taşı.  Köşeden çek: boyutlandır.  Del: sil.";
+            "Boş alanı sürükle: tuvali kaydır. Şekli sürükle: taşı. Ctrl+sürükle: alan seç.";
     }
 
-    void ApplyFill(Color c){if(board.Sel.Count==0)return;board.Modify(delegate{foreach(var b in board.Sel)b.Fill=c.ToArgb();});}
+    void ApplyFill(Color c){if(board.Sel.Count==0)return;board.Modify(delegate{foreach(var b in board.Sel){b.Fill=c.ToArgb();b.WhiteFill=c.ToArgb()==-1;}});}
     void ApplyStroke(Color c){
         if(board.Sel.Count>0)board.Modify(delegate{foreach(var b in board.Sel)b.Stroke=c.ToArgb();});
         else if(board.Wire!=null){var w=board.Wire;board.Modify(delegate{w.Stroke=c.ToArgb();});}
@@ -275,7 +277,7 @@ class Editor:Form {
     void ApplyDash(bool on){if(board.Wire==null)return;var e=board.Wire;board.Modify(delegate{e.Dashed=on;});}
     void ApplyFont(float f){if(board.Sel.Count==0)return;board.Modify(delegate{foreach(var b in board.Sel)b.FontSize=f;});}
     void ResetFormat(){
-        if(board.Sel.Count>0)board.Modify(delegate{foreach(var b in board.Sel){b.Fill=-1;b.Stroke=-1;b.FontSize=0;}});
+        if(board.Sel.Count>0)board.Modify(delegate{foreach(var b in board.Sel){b.Fill=-1;b.WhiteFill=false;b.Stroke=-1;b.FontSize=0;}});
         else if(board.Wire!=null){var e=board.Wire;board.Modify(delegate{e.Stroke=-1;e.Width=0;e.Dashed=false;});}
     }
     void Align(string mode){if(board.Sel.Count<2)return;var pick=board.Sel.ToList();board.Modify(delegate{Arrange.Align(pick,mode);});}
@@ -309,7 +311,7 @@ class Editor:Form {
         if(h<320)return "Mor";
         return "Pembe";
     }
-    void ResetFill(){if(board.Sel.Count==0)return;board.Modify(delegate{foreach(var b in board.Sel)b.Fill=-1;});}
+    void ResetFill(){if(board.Sel.Count==0)return;board.Modify(delegate{foreach(var b in board.Sel){b.Fill=-1;b.WhiteFill=false;}});}
     void ResetStroke(){
         if(board.Sel.Count>0)board.Modify(delegate{foreach(var b in board.Sel)b.Stroke=-1;});
         else if(board.Wire!=null){var e=board.Wire;board.Modify(delegate{e.Stroke=-1;});}
@@ -319,6 +321,7 @@ class Editor:Form {
     void EditLabel(){
         Box b=board.Selected;Edge edge=board.Wire;if(b==null && edge==null)return;
         string old=b!=null?b.Label:edge.Label;
+        if(b!=null && (b.Kind==Shape.Start || b.Kind==Shape.Function || b.Kind==Shape.Window)){LessonExamples.EditSpecial(this,b,board.Modify);return;}
         bool delay=b!=null && b.Kind==Shape.Delay;
         bool varName=b!=null && (b.Kind==Shape.Data || b.Kind==Shape.ManualInput);
         bool presets=b!=null && !delay && !varName && Engine.HasRule(b.Kind);
@@ -425,8 +428,8 @@ class Editor:Form {
                 string[] names,ids;
                 if(delay){names=new[]{"Özel süre bekle","1 saniye bekle","3 saniye bekle","5 saniye bekle"};ids=new[]{"","1","3","5"};}
                 else if(varName){
-                    names=b.Kind==Shape.Data?new[]{"Sayı iste","Puan iste","Sonucu ekrana yaz","Kendi ayarım"}:new[]{"Sayı iste","Puan iste","Kendi ayarım"};
-                    ids=b.Kind==Shape.Data?new[]{"sayi","puan","{sayi}",""}:new[]{"sayi","puan",""};
+                    names=b.Kind==Shape.Data?new[]{"Sayı iste","Metin iste","Tam sayı iste","Puan iste","Sonucu ekrana yaz","Kendi ayarım"}:new[]{"Sayı iste","Metin iste","Tam sayı iste","Puan iste","Kendi ayarım"};
+                    ids=b.Kind==Shape.Data?new[]{"sayi","metin","tam","puan","{sayi}",""}:new[]{"sayi","metin","tam","puan",""};
                 }else if(b.Kind==Shape.Database){names=new[]{"Sonraki adıma geç","Sayıyı bu çalıştırmada sakla","Saklanan sayıyı geri al"};ids=new[]{"","store","read"};}
                 else if(b.Kind==Shape.Start){names=new[]{"Akışı başlat","Sayıyı sıfırdan başlat","Başlangıç mesajı göster"};ids=new[]{"","zero","message"};}
                 else if(b.Kind==Shape.End){names=new[]{"Akışı bitir","Bitiş mesajı göster"};ids=new[]{"","message"};}
@@ -434,11 +437,12 @@ class Editor:Form {
                 int row=rule?206:88;Put(d,Caption("Ne yapsın?",14,true,Style.Ink),15,row,404,22);Put(d,choices,15,row+23,404,27);
                 choices.Items.AddRange(names);
                 int pick=Array.IndexOf(ids,delay?Engine.Number(seconds.Value):varName?formula.Text:action);
+                if(varName && action=="text")pick=1;if(varName && action=="integer")pick=2;
                 if(varName && (pick<0 || formula.Text.Length==0 || (outputMode.Checked && formula.Text!="{sayi}")))pick=ids.Length-1;
                 bool changing=false;choices.SelectedIndex=Math.Max(0,pick);
                 choices.SelectedIndexChanged+=(sender,args)=>{changing=true;string id=ids[choices.SelectedIndex];
                     if(delay && id!="")seconds.Value=decimal.Parse(id);
-                    else if(varName && id!=""){outputMode.Checked=id=="{sayi}";formula.Text=id;}
+                    else if(varName && id!=""){action=id=="metin"?"text":id=="tam"?"integer":"";outputMode.Checked=id=="{sayi}";formula.Text=id=="tam"?"sayi":id;}
                     else if(!delay && !varName)action=id;
                     changing=false;};
                 seconds.ValueChanged+=(sender,args)=>{if(!changing && delay)choices.SelectedIndex=Math.Max(0,Array.IndexOf(ids,Engine.Number(seconds.Value)));};
@@ -560,6 +564,8 @@ class Editor:Form {
 }
 static class Program{
     static byte[] editorImage;
+    public static readonly Icon WindowIcon=LoadIcon();
+    static Icon LoadIcon(){using(var stream=typeof(Program).Assembly.GetManifestResourceStream("ChartMakerOsman.Icon")){if(stream==null)return SystemIcons.Application;using(var icon=new Icon(stream))return (Icon)icon.Clone();}}
     static readonly byte[] signature=System.Text.Encoding.ASCII.GetBytes("ChartMakerOsman.Chart.1");
     public static void Export(Chart chart,string destination){
         if(editorImage==null)throw new IOException("Editörü bir klasöre kaydedip tekrar aç ve dışa aktar.");
@@ -583,7 +589,7 @@ static class Program{
     [STAThread] static void Main(string[] args){
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         try{
-            byte[] image=File.ReadAllBytes(typeof(Program).Assembly.Location);
+            byte[] image=File.ReadAllBytes(Application.ExecutablePath);
             Chart chart=ReadEmbedded(image);
             if(chart!=null){Application.Run(new Runner(chart,true,false,true));return;}
             editorImage=image;

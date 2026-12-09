@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -16,7 +16,9 @@ class Board:Control {
     public Box Active;
     public Box Fault;
     public Edge Traversed;
-    public bool ShowGrid=true, Snap=true, Ortho=false;
+    public bool ShowGrid=true, Snap=true;
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool Ortho {get{return Doc.OrthogonalArrows==true;}set{Doc.OrthogonalArrows=value;}}
     public float Zoom=1;
     float ox,oy;
     Point start, last;
@@ -130,7 +132,7 @@ class Board:Control {
         var map=Doc.Boxes.ToDictionary(x=>x.Id);
         Box a,b;if(!map.TryGetValue(e.From,out a) || !map.TryGetValue(e.To,out b))return null;
         RectangleF ra=a.Bounds(),rb=b.Bounds();
-        if(!(e.Ortho||Ortho)){
+        if(!(Doc.OrthogonalArrows??e.Ortho)){
             return new[]{Boundary(a.Kind,ra,rb),Boundary(b.Kind,rb,ra)};
         }
         float acx=ra.X+ra.Width/2,acy=ra.Y+ra.Height/2,bcx=rb.X+rb.Width/2,bcy=rb.Y+rb.Height/2;
@@ -142,11 +144,16 @@ class Board:Control {
         else vertical=Math.Abs(bcy-acy)>=Math.Abs(bcx-acx);
         if(vertical){
             float sy=bcy>acy?ra.Bottom:ra.Top,ey=bcy>acy?rb.Top:rb.Bottom,my=(sy+ey)/2;
-            return new[]{new PointF(acx,sy),new PointF(acx,my),new PointF(bcx,my),new PointF(bcx,ey)};
+            return DistinctSegments(new PointF(acx,sy),new PointF(acx,my),new PointF(bcx,my),new PointF(bcx,ey));
         }else{
             float sx=bcx>acx?ra.Right:ra.Left,ex=bcx>acx?rb.Left:rb.Right,mx=(sx+ex)/2;
-            return new[]{new PointF(sx,acy),new PointF(mx,acy),new PointF(mx,bcy),new PointF(ex,bcy)};
+            return DistinctSegments(new PointF(sx,acy),new PointF(mx,acy),new PointF(mx,bcy),new PointF(ex,bcy));
         }
+    }
+
+    static PointF[] DistinctSegments(params PointF[] points){
+        PointF[] route=points.Where((point,i)=>i==0 || point!=points[i-1]).ToArray();
+        return route.Length>1?route:null;
     }
 
     static float Distance(PointF p,PointF a,PointF b){
@@ -159,7 +166,7 @@ class Board:Control {
         for(int i=0;i+1<pts.Length;i++)best=Math.Min(best,Distance(p,pts[i],pts[i+1]));
         return best;
     }
-    static PointF LabelAnchor(PointF[] pts){
+    internal static PointF LabelAnchor(PointF[] pts){
         float total=0;for(int i=0;i+1<pts.Length;i++)total+=(float)Math.Sqrt(Math.Pow(pts[i+1].X-pts[i].X,2)+Math.Pow(pts[i+1].Y-pts[i].Y,2));
         float walk=0;
         for(int i=0;i+1<pts.Length;i++){
@@ -215,7 +222,7 @@ class Board:Control {
                     var from=Source;var dest=b;var existing=Doc.Edges.FirstOrDefault(v=>v.From==from.Id && v.To==dest.Id);
                     if(existing==null)Modify(delegate{
                         string label="";
-                        if(from.Kind==Shape.Decision){var exits=Doc.Out(from).ToList();if(!exits.Any(v=>v.Label=="Evet"))label="Evet";else if(!exits.Any(v=>v.Label=="Hayır"))label="Hayır";}
+                        if(Engine.IsBranch(from.Kind)){var exits=Doc.Out(from).ToList();if(!exits.Any(v=>v.Label=="Evet"))label="Evet";else if(!exits.Any(v=>v.Label=="Hayır"))label="Hayır";}
                         var made=Doc.Link(from,dest,label);Sel.Clear();Sel.Add(dest);Wire=made;});
                     else {Sel.Clear();Sel.Add(dest);Wire=existing;}
                     Source=null;LinkMode(false);
@@ -236,8 +243,12 @@ class Board:Control {
         }
         Edge edge=HitEdge(p);
         if(edge!=null){Sel.Clear();Wire=edge;UpdateState();return;}
-        if((ModifierKeys & Keys.Control)!=Keys.Control){Sel.Clear();Wire=null;}
-        rubber=true;rubberRect=new RectangleF(p.X,p.Y,0,0);Capture=true;UpdateState();
+        if((ModifierKeys & Keys.Control)==Keys.Control){
+            rubber=true;rubberRect=new RectangleF(p.X,p.Y,0,0);
+        }else{
+            Sel.Clear();Wire=null;panning=true;panFrom=new PointF(ox,oy);Cursor=Cursors.SizeAll;
+        }
+        Capture=true;UpdateState();
     }
 
     protected override void OnMouseMove(MouseEventArgs e){
@@ -298,7 +309,7 @@ class Board:Control {
     }
 
     protected override void OnMouseUp(MouseEventArgs e){
-        base.OnMouseUp(e);Capture=false;
+        base.OnMouseUp(e);
         if(dragging && moved)Modified();else if(resizing)Modified();
         if(rubber){
             if(rubberRect.Width*Zoom>3 && rubberRect.Height*Zoom>3){
@@ -307,7 +318,7 @@ class Board:Control {
             }
             rubber=false;UpdateState();
         }
-        dragging=panning=resizing=false;handle=-1;vGuide=hGuide=float.NaN;
+        dragging=panning=resizing=false;Capture=false;handle=-1;vGuide=hGuide=float.NaN;
         Cursor=(Linking||Erasing)?Cursors.Cross:Cursors.Default;
     }
     protected override void OnMouseCaptureChanged(EventArgs e){base.OnMouseCaptureChanged(e);if(!Capture){dragging=panning=resizing=false;rubber=false;}}
@@ -353,7 +364,7 @@ class Board:Control {
             foreach(var e in Doc.Edges){
                 var pts=RouteFor(e);if(pts==null)continue;
                 bool hot=interactive && (Wire==e || Traversed==e);
-                Color color=e.Stroke>=0?Color.FromArgb(e.Stroke):(hot?Style.Accent:Color.FromArgb(83,99,110));
+                Color color=e.Stroke!=-1?Color.FromArgb(e.Stroke):(hot?Style.Accent:Color.FromArgb(83,99,110));
                 float width=(e.Width>0?e.Width:2)*(hot?1.5f:1);
                 using(var pen=new Pen(color,width))using(var brush=new SolidBrush(color)){
                     if(e.Dashed)pen.DashStyle=DashStyle.Dash;
@@ -377,9 +388,10 @@ class Board:Control {
             }
             foreach(var b in Doc.Boxes){
                 var r=b.Bounds();int k=(int)b.Kind;
-                using(var path=Style.Path(b.Kind,r))using(var fill=new SolidBrush(b.Fill>=0?Color.FromArgb(b.Fill):Style.Fill[k]))
-                using(var outline=new Pen(b.Stroke>=0?Color.FromArgb(b.Stroke):Style.Line[k],1.6f)){
+                using(var path=Style.Path(b.Kind,r))using(var fill=new SolidBrush((b.Fill!=-1 || b.WhiteFill)?Color.FromArgb(b.Fill):Style.Fill[k]))
+                using(var outline=new Pen(b.Stroke!=-1?Color.FromArgb(b.Stroke):Style.Line[k],1.6f)){
                     g.FillPath(fill,path);g.DrawPath(outline,path);Style.Detail(g,outline,b.Kind,r);
+                    if(b.Breakpoint)using(var stop=new SolidBrush(Color.Firebrick))g.FillEllipse(stop,r.Left-5,r.Top-5,11,11);
                     if(Fault==b){var ring=r;ring.Inflate(7,7);using(var pen=new Pen(Color.FromArgb(198,52,52),3){DashStyle=DashStyle.Dash})using(var frame=Style.Path(b.Kind,ring))g.DrawPath(pen,frame);}
                     if(interactive && Active==b){var halo=r;halo.Inflate(5,5);using(var line=new Pen(Color.FromArgb(0,122,96),4))using(var frame=Style.Path(b.Kind,halo))g.DrawPath(line,frame);}
                     if(interactive && Sel.Contains(b)){

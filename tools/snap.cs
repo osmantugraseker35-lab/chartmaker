@@ -25,9 +25,9 @@ class Snap {
         string dir = args.Length > 0 ? args[0] : ".";
         using (var form = (Form)Activator.CreateInstance(asm.GetType("Akis.Editor"), new object[] { null })) {
             form.StartPosition = FormStartPosition.Manual;
-            form.Location = new Point(0, 0);
+            form.Location = new Point(-4000, -4000);
             form.Show(); Pump(300);
-            Shot(form, dir + "\\editor.png");
+            Shot(form, dir + "\\editor.png");Shot(form, dir + "\\live-editor.png");
             var board = Get(form, "board");
             var fit = board.GetType().GetMethod("Fit", F);
             // add every shape on a grid to inspect rendering
@@ -45,14 +45,14 @@ class Snap {
             Shot(form, dir + "\\shapes.png");
         }
         var chart = Chart.Example();
-        using (var runner = (Form)Activator.CreateInstance(asm.GetType("Akis.Runner"), new object[] { chart, false, false })) {
+        using (var runner = (Form)Activator.CreateInstance(asm.GetType("Akis.Runner"), new object[] { chart, false, false, false })) {
             runner.StartPosition = FormStartPosition.Manual;
-            runner.Location = new Point(0, 0);
+            runner.Location = new Point(-4000,-4000);
             runner.Show(); Pump(400);
             Shot(runner, dir + "\\runner.png");
             var step = (Button)Get(runner, "step");
             step.PerformClick(); Pump(120); step.PerformClick(); Pump(120);
-            Shot(runner, dir + "\\runner-step.png");
+            Shot(runner, dir + "\\runner-step.png");Shot(runner, dir + "\\live-runner.png");
         }
         Console.WriteLine("done");
     }

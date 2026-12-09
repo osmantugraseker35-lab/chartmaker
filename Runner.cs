@@ -8,6 +8,7 @@ class Runner:Form {
     readonly Board canvas=new Board();
     readonly Chart model;
     readonly Timer clock=new Timer{Interval=780};
+    readonly NumericUpDown speed=new NumericUpDown{Minimum=1,Maximum=10000,Value=780,Increment=50,Width=74,Height=29,Margin=new Padding(5,5,0,0)};
     readonly Label status,output,variables;
     readonly TextBox input,trace;
     readonly Button play,step,send;
@@ -32,11 +33,11 @@ class Runner:Form {
     public Runner(Chart chart,bool auto,bool demonstration,bool standalone=false){
         model=chart;automatic=auto;demo=demonstration;
         Text="Chart Maker Osman  ·  Şemayı çalıştır";StartPosition=FormStartPosition.CenterParent;
-        Icon=SystemIcons.Application;Font=Style.Font(14);BackColor=Color.White;MinimumSize=new Size(730,520);
+        Icon=Program.WindowIcon;Font=Style.Font(14);BackColor=Color.White;MinimumSize=new Size(730,520);
         var screen=Screen.PrimaryScreen.WorkingArea;ClientSize=new Size(Math.Min(1010,screen.Width-35),Math.Min(670,screen.Height-60));
         var bar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=54,BackColor=Color.FromArgb(28,49,51),Padding=new Padding(12,10,0,0),WrapContents=false};
         play=Btn("Duraklat",Toggle,114,Color.FromArgb(177,238,207),Color.FromArgb(28,49,51));step=Btn("Sonraki adım",()=>{automatic=false;if(IsDelay){waiting=true;RefreshPanel();}else Advance(null);},124);
-        bar.Controls.Add(play);bar.Controls.Add(step);bar.Controls.Add(Btn("Baştan başlat",()=>{demo=false;Start(true);},129));bar.Controls.Add(Btn(standalone?"Çıkış":"Düzenleyiciye dön",Close,153));
+        bar.Controls.Add(play);bar.Controls.Add(step);bar.Controls.Add(Btn("Baştan başlat",()=>{demo=false;Start(true);},129));bar.Controls.Add(Btn(standalone?"Çıkış":"Düzenleyiciye dön",Close,153));bar.Controls.Add(new Label{Text="Adım (ms)",ForeColor=Color.White,Width=72,Height=32,TextAlign=ContentAlignment.MiddleRight});bar.Controls.Add(speed);speed.ValueChanged+=(s,e)=>{if(!failed&&engine!=null&&!IsDelay)clock.Interval=(int)speed.Value;};
         side=new TableLayoutPanel{Dock=DockStyle.Right,Width=278,ColumnCount=1,RowCount=9,Padding=new Padding(13,12,13,12),BackColor=Color.White};
         side.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         foreach(int h in new[]{23,60,40,22,57,22,52,22})side.RowStyles.Add(new RowStyle(SizeType.Absolute,h));side.RowStyles.Add(new RowStyle(SizeType.Percent,100));
@@ -58,13 +59,15 @@ class Runner:Form {
         Shown+=(s,e)=>Start(automatic);clock.Tick+=(s,e)=>{clock.Stop();if(IsDelay && elapsed.Elapsed.TotalSeconds<(double)engine.Current.DelaySeconds){DelayStatus();clock.Start();return;}if(demo && engine.Input)Advance("8");else Advance(null);};
         FormClosed+=(s,e)=>clock.Dispose();
     }
+    int windowStep=-1,breakpointStep=-1;
     void Start(bool auto){
+        windowStep=breakpointStep=-1;
         clock.Stop();elapsed.Reset();waiting=false;automatic=auto;failed=false;trace.Clear();input.Clear();engine=null;canvas.Active=null;canvas.Traversed=null;canvas.Fault=null;Fault=null;status.ForeColor=Style.Ink;canvas.Reset(model);
         try{engine=new Engine(model);if(demo)trace.AppendText("Örnek girdi: 8"+Environment.NewLine);RefreshPanel();}
         catch(Exception ex){Fail(ex);}
     }
     void Toggle(){if(failed || engine==null || engine.Finished)return;if(IsDelay){bool resume=!elapsed.IsRunning;elapsed.Stop();waiting=false;automatic=resume;}else automatic=!automatic;RefreshPanel();}
-    void Submit(){decimal n;if(!Engine.ReadNumber(input.Text,out n)){status.Text="Geçerli bir sayı gir.";input.SelectAll();input.Focus();return;}Advance(input.Text);}
+    void Submit(){decimal n;if(!Engine.ReadsText(engine.Current) && (!Engine.ReadNumber(input.Text,out n) || (engine.Current.ActionId=="integer" && decimal.Truncate(n)!=n))){status.Text=engine.Current.ActionId=="integer"?"Geçerli bir tam sayı gir.":"Geçerli bir sayı gir.";input.SelectAll();input.Focus();return;}Advance(input.Text);}
     void Advance(string value){
         if(failed || engine==null || engine.Finished)return;
         if(engine.Input && value==null){RefreshPanel();return;}
@@ -82,6 +85,7 @@ class Runner:Form {
     }
     void RefreshPanel(){
         clock.Stop();bool running=!engine.Finished,ask=running && engine.Input;
+        if(automatic && running && engine.Current.Breakpoint && breakpointStep!=engine.Steps){breakpointStep=engine.Steps;automatic=false;}
         canvas.Active=engine.Current;canvas.Traversed=engine.Last;canvas.KeepVisible(engine.Current);canvas.Invalidate();
         inputs.Visible=ask;input.Visible=send.Visible=ask;
         side.RowStyles[2].Height=(ask)?40:0;
@@ -90,8 +94,9 @@ class Runner:Form {
         output.Text=engine.LatestOutput.Length==0?"—":engine.LatestOutput;
         variables.Text=engine.Variables.Count==0?"—":String.Join("   ·   ",engine.Variables.Select(v=>v.Key+" = "+Engine.Number(v.Value)));
         status.Text=running?engine.Current.Label:"Tamamlandı · "+engine.Steps+" adım";
+        if(ask && engine.Current.Kind==Shape.Window && windowStep!=engine.Steps && (automatic || breakpointStep!=engine.Steps)){windowStep=engine.Steps;string answer;try{answer=LessonExamples.WindowInput(this,engine.Current);}catch(Exception ex){Fail(ex);return;}if(answer==null){Close();return;}input.Text=answer;Submit();return;}
         if(ask){input.Focus();if(demo){input.Text="8";input.SelectAll();}}
-        if(IsDelay){if(automatic || waiting){elapsed.Start();step.Enabled=false;clock.Interval=40;clock.Start();}play.Text=elapsed.IsRunning?"Duraklat":"Devam et";DelayStatus();return;}clock.Interval=780;
+        if(IsDelay){if(automatic || waiting){elapsed.Start();step.Enabled=false;clock.Interval=40;clock.Start();}play.Text=elapsed.IsRunning?"Duraklat":"Devam et";DelayStatus();return;}clock.Interval=(int)speed.Value;
         if(automatic && running && (!ask||demo))clock.Start();
     }
 }

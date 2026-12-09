@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
@@ -31,6 +31,7 @@ static class Svg {
                 return "<polygon points=\"" + Points(r, .14f, 0, 1, 0, .86f, 1, 0, 1) + "\"";
             case Shape.ManualInput:
                 return "<polygon points=\"" + Points(r, 0, .27f, 1, 0, 1, 1, 0, 1) + "\"";
+            case Shape.Loop:
             case Shape.Preparation:
                 return "<polygon points=\"" + Points(r, 0, .5f, .12f, 0, .88f, 0, 1, .5f, .88f, 1, .12f, 1) + "\"";
             case Shape.ManualWork:
@@ -98,11 +99,11 @@ static class Svg {
           .Append("\" viewBox=\"").Append(N(r.X)).Append(' ').Append(N(r.Y)).Append(' ').Append(N(r.Width)).Append(' ').Append(N(r.Height)).Append("\">\n");
         sb.Append("<rect x=\"").Append(N(r.X)).Append("\" y=\"").Append(N(r.Y)).Append("\" width=\"").Append(N(r.Width)).Append("\" height=\"").Append(N(r.Height)).Append("\" fill=\"#ffffff\"/>\n");
 
-        var board = new Board();
+        using (var board = new Board()) {
         board.Doc = doc;
         foreach (var e in doc.Edges) {
             var pts = board.RouteFor(e); if (pts == null) continue;
-            Color c = e.Stroke >= 0 ? Color.FromArgb(e.Stroke) : Color.FromArgb(83, 99, 110);
+            Color c = e.Stroke!=-1 ? Color.FromArgb(e.Stroke) : Color.FromArgb(83, 99, 110);
             float width = e.Width > 0 ? e.Width : 2;
             var d = new StringBuilder();
             for (int i = 0; i < pts.Length; i++) d.Append(i == 0 ? "M" : " L").Append(N(pts[i].X)).Append(',').Append(N(pts[i].Y));
@@ -121,16 +122,17 @@ static class Svg {
                   .Append("\" fill=\"").Append(Hex(c)).Append("\"/>\n");
             }
             if (e.Label.Length > 0) {
-                float mx = pts[0].X + (pts[pts.Length - 1].X - pts[0].X) / 2, my = pts[0].Y + (pts[pts.Length - 1].Y - pts[0].Y) / 2;
+                var label = Board.LabelAnchor(pts);float mx = label.X, my = label.Y;
                 sb.Append("<rect x=\"").Append(N(mx - 22)).Append("\" y=\"").Append(N(my - 11)).Append("\" width=\"44\" height=\"22\" fill=\"#ffffff\"/>\n");
                 Text(sb, e.Label, new RectangleF(mx - 40, my - 11, 80, 22), 13, true, Hex(Color.FromArgb(29, 40, 55)));
             }
         }
 
+        }
         foreach (var b in doc.Boxes) {
             int k = (int)b.Kind;
-            Color fill = b.Fill >= 0 ? Color.FromArgb(b.Fill) : Style.Fill[k];
-            Color line = b.Stroke >= 0 ? Color.FromArgb(b.Stroke) : Style.Line[k];
+            Color fill = (b.Fill!=-1 || b.WhiteFill) ? Color.FromArgb(b.Fill) : Style.Fill[k];
+            Color line = b.Stroke!=-1 ? Color.FromArgb(b.Stroke) : Style.Line[k];
             sb.Append(Body(b.Kind, b.Bounds())).Append(" fill=\"").Append(Hex(fill)).Append("\" stroke=\"").Append(Hex(line)).Append("\" stroke-width=\"1.6\" stroke-linejoin=\"round\"/>\n");
             if (b.Kind == Shape.Subprocess) {
                 float pad = b.Bounds().Width * .085f;

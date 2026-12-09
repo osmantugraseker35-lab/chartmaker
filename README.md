@@ -1,33 +1,29 @@
 # Chart Maker Osman
 
-Türkçe akış şeması düzenleyici. Tek dosya `.exe`, kurulum yok, Windows'ta çalışır.
+Windows için Türkçe akış şeması düzenleyicisi. Akış çiz, adım adım çalıştır ve sonucu test et.
 
-## Nasıl çalıştırılır
+## Windows x64 sürümünü indir
 
-`ChartMakerOsman.exe`'ye çift tıkla. Karşına akış şeması editörü çıkar.
+[GitHub Actions derlemeleri](https://github.com/osmantugraseker35-lab/flowchartmaker/actions/workflows/windows.yml) sayfasında `main` dalının en son başarılı çalıştırmasını aç. **Artifacts** bölümünden **ChartMakerOsman-win-x64** paketini indir. ZIP'i açıp `ChartMakerOsman.exe` dosyasını çalıştır. EXE, .NET çalışma zamanını içerir.
 
-## Kaynak kodu değiştirme
+Dosya listesinde bulunan eski EXE kopyaları önceki derlemelerdir. Güncel sürüm için yukarıdaki paketi seç.
 
-Bu proje açık kaynaktır (MIT Lisans). İstediğin gibi değiştirebilir, dağıtabilir, geliştirirsin.
+## Kullanım
 
-## Derleme (gerekirse)
+- **Diğer şekiller** panelinde Döngü, Fonksiyon ve Pencere var. Şekle çift tıklayıp **Ne yapsın?** menüsünü aç.
+- **Dosya → Şablonlar** bölümünde faktöriyel, iki arama ve beş sıralama örneği var.
+- **Dosya → Test senaryoları** gerçek çıktıyı beklenen sonuçla karşılaştırır.
+- Tuvali kaydırmak için boş alanda sol tuşla sürükle. Birden fazla şekil seçmek için **Ctrl** ile boş alanda sürükle.
+- **Dosya → EXE olarak aktar** açık şemayı bağımsız Windows uygulaması olarak kaydeder.
 
-PowerShell'de, proje dosyalarının bulunduğu klasörde:
+## Kaynaktan derleme
 
+Windows'ta .NET 10 SDK ile:
+
+```powershell
+dotnet publish ChartMakerOsman.csproj -c Release
 ```
-$csc="C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-$srcs="Model.cs","Engine.cs","Layout.cs","Svg.cs","Board.cs","Runner.cs","App.cs"
-& $csc /nologo /codepage:65001 /target:winexe /out:ChartMakerOsman.exe /optimize+ /win32icon:app.ico /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Xml.dll @srcs
-```
 
-## Dosyalar
+Çıktı: `bin/Release/net10.0-windows/win-x64/publish/ChartMakerOsman.exe`.
 
-- `App.cs` — Ana pencere, menüler, kural editörü
-- `Board.cs` — Tuval, sürükle-bırak, ok çizimi, geri al/ileri al
-- `Engine.cs` — Çalıştırma motoru, hesaplama, kurallar, denetim
-- `Model.cs` — Şema yapısı, `.akis` dosya okuma/kaydetme
-- `Layout.cs` — Hizala, dağıt, otomatik düzenle
-- `Svg.cs` — SVG dışa aktarma
-- `Runner.cs` — Çalıştırma penceresi
-
-
+Projede MIT lisansı kullanılır. `work` klasöründeki eski `.akis` dosyaları geriye dönük uyumluluk örnekleridir.

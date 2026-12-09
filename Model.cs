@@ -9,7 +9,7 @@ using System.Xml.Serialization;
 
 namespace Akis {
 // Kind order is serialized by name, so new kinds are appended to keep old .akis files loading.
-public enum Shape { Terminal, Process, Decision, Data, ManualInput, Display, Document, Database, Preparation, Subprocess, Delay, Connector, ManualWork, OffPage, Start, End, Note }
+public enum Shape { Terminal, Process, Decision, Data, ManualInput, Display, Document, Database, Preparation, Subprocess, Delay, Connector, ManualWork, OffPage, Start, End, Note, Loop, Function, Window }
 
 public class Box {
     public string Id = Guid.NewGuid().ToString("N");
@@ -21,6 +21,10 @@ public class Box {
     public decimal DelaySeconds = 1m;
     public bool DataOutput;
     public string ActionId="";
+    public string Settings="";
+    public string Picture="";
+    public bool Breakpoint;
+    public bool WhiteFill;
     public int Fill = -1;           // ARGB override, -1 => palette default
     public int Stroke = -1;
     public float FontSize;          // 0 => default
@@ -44,6 +48,7 @@ public class Edge {
 public class Chart {
     public List<Box> Boxes = new List<Box>();
     public List<Edge> Edges = new List<Edge>();
+    public bool? OrthogonalArrows;
 
     public Box Add(Shape s, float x, float y, string label) {
         Box b = new Box { Kind = s, X = x, Y = y, Label = label, Rule = "" };
@@ -53,6 +58,7 @@ public class Chart {
         if(s==Shape.Process)b.Label=b.Rule="sayi = 5 + 2";
         if(s==Shape.Preparation)b.Label=b.Rule="sayi = 5";
         if(s==Shape.Decision)b.Label=b.Rule="sayi > 10";
+        if(s==Shape.Loop)b.Label=b.Rule="sayac <= 5";
         if(s==Shape.Display)b.Label=b.Rule="{sayi}";
         return b; }
     public Edge Link(Box a, Box b, string label) { return Link(a.Id, b.Id, label); }
@@ -74,13 +80,15 @@ public class Chart {
 
     public static Chart Template(int which) {
         if (which == 4) return Addition();
+        if (which == 5) return LessonExamples.Factorial();
+        if (which >= 6) return LessonExamples.ListExample(which>=11?which+1:which);
         if (which == 1) return Loop();
         if (which == 2) return Approval();
         if (which == 3) return Reminder();
         return EvenOdd();
     }
     public static string[] TemplateNames() {
-        return new[] { "Tek mi, çift mi?", "1'den 5'e toplam (döngü)", "Onay akışı", "Gecikmeli hatırlatıcı", "İki sayıyı topla" };
+        return new[] { "Tek mi, çift mi?", "1'den 5'e toplam (döngü)", "Onay akışı", "Gecikmeli hatırlatıcı", "İki sayıyı topla", "Faktöriyel (döngü)", "Doğrusal arama", "İkili arama", "Kabarcık sıralama", "Seçmeli sıralama", "Eklemeli sıralama", "Hızlı sıralama", "Birleştirme sıralaması" };
     }
 
     static Chart Addition(){
@@ -171,7 +179,7 @@ public class Chart {
     }
 
     public Chart Copy() {
-        Chart c = new Chart();
+        Chart c = new Chart { OrthogonalArrows = OrthogonalArrows };
         foreach (var b in Boxes) c.Boxes.Add(b.Clone());
         foreach (var e in Edges) c.Edges.Add(e.Clone());
         return c;
@@ -223,13 +231,13 @@ static class Style {
         Color.FromArgb(213,244,231), Color.FromArgb(221,232,252), Color.FromArgb(255,235,193), Color.FromArgb(231,224,251),
         Color.Honeydew, Color.LightCyan, Color.Lavender, Color.MistyRose, Color.PeachPuff, Color.LightSteelBlue,
         Color.LemonChiffon, Color.PaleTurquoise, Color.Bisque, Color.LavenderBlush, Color.FromArgb(220,255,220), Color.FromArgb(255,220,220),
-        Color.FromArgb(255,249,196)
+        Color.FromArgb(255,249,196),Color.Honeydew,Color.Lavender,Color.LightCyan
     };
     public static Color[] Line = {
         Color.FromArgb(48,130,99), Color.FromArgb(73,111,174), Color.FromArgb(169,116,36), Color.FromArgb(123,96,167),
         Color.SeaGreen, Color.Teal, Color.SlateBlue, Color.IndianRed, Color.Sienna, Color.SteelBlue,
         Color.DarkGoldenrod, Color.DarkCyan, Color.Peru, Color.PaleVioletRed, Color.FromArgb(0,150,0), Color.FromArgb(200,0,0),
-        Color.FromArgb(176,141,32)
+        Color.FromArgb(176,141,32),Color.SeaGreen,Color.SlateBlue,Color.Teal
     };
 
     // Fill swatches offered by the format panel.
@@ -280,7 +288,7 @@ static class Style {
             p.AddArc(r.Right - h, y, h, h, 270, 180);
             p.AddLine(r.Right - h / 2, r.Bottom, x + w * .12f, r.Bottom);
             p.CloseFigure();
-        } else if (shape == Shape.Preparation) p.AddPolygon(new[] { new PointF(x, y + h / 2), new PointF(x + w * .12f, y), new PointF(r.Right - w * .12f, y), new PointF(r.Right, y + h / 2), new PointF(r.Right - w * .12f, r.Bottom), new PointF(x + w * .12f, r.Bottom) });
+        } else if (shape == Shape.Preparation || shape == Shape.Loop) p.AddPolygon(new[] { new PointF(x, y + h / 2), new PointF(x + w * .12f, y), new PointF(r.Right - w * .12f, y), new PointF(r.Right, y + h / 2), new PointF(r.Right - w * .12f, r.Bottom), new PointF(x + w * .12f, r.Bottom) });
         else if (shape == Shape.ManualWork) p.AddPolygon(new[] { new PointF(x, y), new PointF(r.Right, y), new PointF(r.Right - w * .15f, r.Bottom), new PointF(x + w * .15f, r.Bottom) });
         else if (shape == Shape.OffPage) p.AddPolygon(new[] { new PointF(x, y), new PointF(r.Right, y), new PointF(r.Right, r.Bottom - h * .26f), new PointF(x + w / 2, r.Bottom), new PointF(x, r.Bottom - h * .26f) });
         else if (shape == Shape.Note) {
@@ -312,6 +320,7 @@ static class Style {
             case Shape.ManualWork: return new RectangleF(r.X + w * .17f, r.Y + 6, w * .66f, h - 12);
             case Shape.OffPage: return new RectangleF(r.X + w * .1f, r.Y + 5, w * .8f, h * .64f);
             case Shape.Display: return new RectangleF(r.X + w * .17f, r.Y + h * .14f, w * .64f, h * .72f);
+            case Shape.Loop:
             case Shape.Preparation: return new RectangleF(r.X + w * .15f, r.Y + 6, w * .7f, h - 12);
             case Shape.Document: return new RectangleF(r.X + 10, r.Y + 5, w - 20, h * .78f);
             case Shape.Database: return new RectangleF(r.X + 10, r.Y + h * .2f, w - 20, h * .62f);
@@ -341,8 +350,8 @@ static class Style {
         return Font(limit, bold);
     }
 
-    public static string[] English = { "Start / End", "Process", "Decision", "Input / Output", "Manual Input", "Display", "Document", "Database", "Preparation", "Subprocess", "Delay", "Connector", "Manual Operation", "Off-page Connector", "Start", "End", "Note" };
-    public static string[] Names = { "Başlangıç / Bitiş", "İşlem", "Karar", "Girdi / Çıktı", "Elle giriş", "Ekran çıktısı", "Belge", "Veri tabanı", "Hazırlık", "Alt süreç", "Gecikme", "Bağlayıcı", "Elle işlem", "Sayfa geçişi", "Başlangıç", "Bitiş", "Not" };
+    public static string[] English = { "Start / End", "Process", "Decision", "Input / Output", "Manual Input", "Display", "Document", "Database", "Preparation", "Subprocess", "Delay", "Connector", "Manual Operation", "Off-page Connector", "Start", "End", "Note", "Loop", "Function", "Window" };
+    public static string[] Names = { "Başlangıç / Bitiş", "İşlem", "Karar", "Girdi / Çıktı", "Elle giriş", "Ekran çıktısı", "Belge", "Veri tabanı", "Hazırlık", "Alt süreç", "Gecikme", "Bağlayıcı", "Elle işlem", "Sayfa geçişi", "Başlangıç", "Bitiş", "Not", "Döngü", "Fonksiyon", "Pencere" };
     public static string Bilingual(Shape k) { return Names[(int)k] + "\n" + English[(int)k]; }
 
     public static StringFormat Center() {

@@ -14,7 +14,7 @@ class Dlg2 {
     static MethodInfo editLabel;
 
     static void Shot(Form f, string name) {
-        f.TopMost = true; f.Activate(); f.Refresh(); Application.DoEvents();
+         f.Refresh(); Application.DoEvents();
         using (var bmp = new Bitmap(f.Width, f.Height)) {
             f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
             bmp.Save(dir + "\\" + name + ".png", ImageFormat.Png);
@@ -23,7 +23,7 @@ class Dlg2 {
     }
 
     static void Open(string name, Box target) {
-        board.Sel.Clear(); board.Wire = null; board.Sel.Add(target); board.UpdateState();
+        board.Sel.Clear(); board.Wire = null; if(target!=null)board.Sel.Add(target);else board.Wire=board.Doc.Edges[0]; board.UpdateState();
         var closer = new Timer { Interval = 900 };
         closer.Tick += delegate {
             closer.Stop();
@@ -47,19 +47,19 @@ class Dlg2 {
         var flags = BindingFlags.NonPublic | BindingFlags.Instance;
         board = (Board)typeof(Editor).GetField("board", flags).GetValue(ed);
         editLabel = typeof(Editor).GetMethod("EditLabel", flags);
-        ed.Show();
+        ed.StartPosition=FormStartPosition.Manual;ed.Location=new Point(-4000,-4000);ed.Show();
         Application.DoEvents();
 
         Open("dialog-decision", board.Add(Shape.Decision));
         Open("dialog-process", board.Add(Shape.Process));
         Open("dialog-data", board.Add(Shape.Data));
-        Open("dialog-edge", board.Add(Shape.Display));
+        Open("dialog-edge", null);
 
         board.ClearSel();
         ed.Refresh();
         Application.DoEvents();
         Shot(ed, "live-clean");
-        ed.Close();
+        ed.Dispose();
         Console.WriteLine("done");
     }
 }

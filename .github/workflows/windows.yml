@@ -1,0 +1,22 @@
+name: Windows x64
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['*.cs', '*.csproj', 'app.ico', '.github/workflows/windows.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet publish ChartMakerOsman.csproj -c Release -o dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChartMakerOsman-win-x64
+          path: dist/ChartMakerOsman.exe
+          if-no-files-found: error
