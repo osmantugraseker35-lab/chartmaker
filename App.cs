@@ -566,7 +566,7 @@ class Editor:Form {
 static class Program{
     static byte[] editorImage;
     public static readonly Icon WindowIcon=LoadIcon();
-    static Icon LoadIcon(){using(var stream=typeof(Program).Assembly.GetManifestResourceStream("ChartMakerOsman.Icon")){if(stream==null)return SystemIcons.Application;using(var icon=new Icon(stream))return (Icon)icon.Clone();}}
+    static Icon LoadIcon(){using(var stream=typeof(Program).Assembly.GetManifestResourceStream("flowchartmakerots.Icon")){if(stream==null)return SystemIcons.Application;using(var icon=new Icon(stream))return (Icon)icon.Clone();}}
     static readonly byte[] signature=System.Text.Encoding.ASCII.GetBytes("ChartMakerOsman.Chart.1");
     public static void Export(Chart chart,string destination){
         if(editorImage==null)throw new IOException("Editörü bir klasöre kaydedip tekrar aç ve dışa aktar.");

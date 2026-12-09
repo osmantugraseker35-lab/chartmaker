@@ -6,7 +6,7 @@ Windows için Türkçe akış şeması düzenleyicisi. Akış çiz, adım adım 
 
 [GitHub Actions derlemeleri](https://github.com/osmantugraseker35-lab/flowchartmaker/actions/workflows/windows.yml) sayfasında `main` dalının en son başarılı çalıştırmasını aç. **Artifacts** bölümünden **flowchartmakerots-win-x64** paketini indir. ZIP'i açıp `flowchartmakerots.exe` dosyasını çalıştır. EXE, .NET çalışma zamanını içerir.
 
-Dosya listesinde bulunan eski EXE kopyaları önceki derlemelerdir. Güncel sürüm için yukarıdaki paketi seç.
+Güncel EXE yalnızca yukarıdaki Actions paketindedir. Kaynak dosyaları depoda, Windows çalıştırılabilir dosyası pakette bulunur.
 
 ## Kullanım
 
@@ -21,7 +21,7 @@ Dosya listesinde bulunan eski EXE kopyaları önceki derlemelerdir. Güncel sür
 Windows'ta .NET 10 SDK ile:
 
 ```powershell
-dotnet publish ChartMakerOsman.csproj -c Release
+dotnet publish flowchartmakerots.csproj -c Release
 ```
 
 Çıktı: `bin/Release/net10.0-windows/win-x64/publish/flowchartmakerots.exe`.

@@ -16,6 +16,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="App.cs;Board.cs;Engine.cs;Layout.cs;LessonExamples.cs;Model.cs;Runner.cs;Svg.cs" />
-    <EmbeddedResource Include="app.ico" LogicalName="ChartMakerOsman.Icon" />
+    <EmbeddedResource Include="app.ico" LogicalName="flowchartmakerots.Icon" />
   </ItemGroup>
 </Project>
