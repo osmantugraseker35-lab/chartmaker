@@ -122,8 +122,8 @@ static class Svg {
                   .Append("\" fill=\"").Append(Hex(c)).Append("\"/>\n");
             }
             if (e.Label.Length > 0) {
-                var label = Board.LabelAnchor(pts);float mx = label.X, my = label.Y;
-                Text(sb, e.Label, new RectangleF(mx - 40, my - 11, 80, 22), 13, true, Hex(Color.FromArgb(29, 40, 55)));
+                var label = Board.EdgeLabelBounds(pts,new SizeF(Math.Max(34,e.Label.Length*9.4f),24));
+                Text(sb, e.Label, label, 13, true, Hex(Color.FromArgb(29, 40, 55)));
             }
         }
 
