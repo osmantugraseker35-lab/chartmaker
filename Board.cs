@@ -156,6 +156,21 @@ class Board:Control {
         return route.Length>1?route:null;
     }
 
+    internal static RectangleF EdgeLabelBounds(PointF[] points,SizeF size){
+        PointF anchor=LabelAnchor(points);
+        int segment=0;float nearest=float.MaxValue;
+        for(int i=0;i<points.Length-1;i++){
+            float distance=Distance(anchor,points[i],points[i+1]);
+            if(distance<nearest){nearest=distance;segment=i;}
+        }
+        float dx=points[segment+1].X-points[segment].X,dy=points[segment+1].Y-points[segment].Y;
+        float length=(float)Math.Sqrt(dx*dx+dy*dy);
+        float nx=length<.001f?0:-dy/length,ny=length<.001f?-1:dx/length;
+        if(ny>0 || (Math.Abs(ny)<.001f && nx<0)){nx=-nx;ny=-ny;}
+        float offset=Math.Abs(nx)*size.Width/2+Math.Abs(ny)*size.Height/2+7;
+        return new RectangleF(anchor.X+nx*offset-size.Width/2,anchor.Y+ny*offset-size.Height/2,size.Width,size.Height);
+    }
+
     static float Distance(PointF p,PointF a,PointF b){
         float dx=b.X-a.X,dy=b.Y-a.Y,d=dx*dx+dy*dy;
         float t=d==0?0:Math.Max(0,Math.Min(1,((p.X-a.X)*dx+(p.Y-a.Y)*dy)/d));
@@ -182,7 +197,7 @@ class Board:Control {
     Edge HitEdge(PointF p){
         foreach(var e in Doc.Edges.AsEnumerable().Reverse()){var pts=RouteFor(e);if(pts==null)continue;
             if(Distance(p,pts)<7/Zoom)return e;
-            if(e.Label.Length>0){var a=LabelAnchor(pts);float w=Math.Max(34,e.Label.Length*9.4f);if(new RectangleF(a.X-w/2,a.Y-12,w,24).Contains(p))return e;}}
+            if(e.Label.Length>0){float w=Math.Max(34,e.Label.Length*9.4f);if(EdgeLabelBounds(pts,new SizeF(w,24)).Contains(p))return e;}}
         return null;
     }
     PointF[] HandlePoints(){
@@ -367,8 +382,7 @@ class Board:Control {
                 Color color=e.Stroke!=-1?Color.FromArgb(e.Stroke):(hot?Style.Accent:Color.FromArgb(83,99,110));
                 float width=(e.Width>0?e.Width:2)*(hot?1.5f:1);
                 RectangleF labelRect=RectangleF.Empty;
-                if(e.Label.Length>0){var anchor=LabelAnchor(pts);var size=g.MeasureString(e.Label,labelFont);labelRect=new RectangleF(anchor.X-size.Width/2-5,anchor.Y-size.Height/2-2,size.Width+10,size.Height+4);}
-                var saved=g.Save();if(!labelRect.IsEmpty)using(var region=new Region(labelRect))g.ExcludeClip(region);
+                if(e.Label.Length>0){var size=g.MeasureString(e.Label,labelFont);labelRect=EdgeLabelBounds(pts,new SizeF(size.Width+10,size.Height+4));}
                 using(var pen=new Pen(color,width))using(var brush=new SolidBrush(color)){
                     if(e.Dashed)pen.DashStyle=DashStyle.Dash;
                     for(int i=0;i+1<pts.Length;i++){
@@ -381,7 +395,6 @@ class Board:Control {
                         }else g.DrawLine(pen,pts[i],pts[i+1]);
                     }
                 }
-                g.Restore(saved);
                 if(!labelRect.IsEmpty)g.DrawString(e.Label,labelFont,ink,labelRect,fmt);
             }
             foreach(var b in Doc.Boxes){
