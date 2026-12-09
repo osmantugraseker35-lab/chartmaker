@@ -222,7 +222,7 @@ class Board:Control {
                     var from=Source;var dest=b;var existing=Doc.Edges.FirstOrDefault(v=>v.From==from.Id && v.To==dest.Id);
                     if(existing==null)Modify(delegate{
                         string label="";
-                        if(Engine.IsBranch(from.Kind)){var exits=Doc.Out(from).ToList();if(!exits.Any(v=>v.Label=="Evet"))label="Evet";else if(!exits.Any(v=>v.Label=="Hayır"))label="Hayır";}
+                        if(Engine.IsBranch(from.Kind)){var exits=Doc.Out(from).ToList();if(!exits.Any(v=>Engine.IsYes(v.Label)))label="Evet";else if(!exits.Any(v=>Engine.IsNo(v.Label)))label="Hayır";}
                         var made=Doc.Link(from,dest,label);Sel.Clear();Sel.Add(dest);Wire=made;});
                     else {Sel.Clear();Sel.Add(dest);Wire=existing;}
                     Source=null;LinkMode(false);

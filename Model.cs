@@ -109,7 +109,7 @@ public class Chart {
         Box l = d.Add(Shape.Display, -155, 380, "“Çift” yaz");
         Box r = d.Add(Shape.Display, 155, 380, "“Tek” yaz");
         Box z = d.Add(Shape.End, 0, 502, Style.Bilingual(Shape.End));
-        b.Rule = "sayi"; c.Rule = "sayi % 2 == 0"; l.Rule = "Çift"; r.Rule = "Tek";
+        b.Rule = "sayi"; b.ActionId = "integer"; c.Rule = "ciftmi(sayi)"; l.Rule = "Çift"; r.Rule = "Tek";
         d.Link(a, b, ""); d.Link(b, c, ""); d.Link(c, l, "Evet"); d.Link(c, r, "Hayır"); d.Link(l, z, ""); d.Link(r, z, "");
         return d;
     }

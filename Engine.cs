@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -51,6 +51,16 @@ class Arithmetic {
         if(text.Length<2||text[0]!='('||text[text.Length-1]!=')')return text;
         int depth=0;bool quote=false;for(int i=0;i<text.Length;i++){char c=text[i];if(c=='"')quote=!quote;if(quote)continue;if(c=='(')depth++;if(c==')' && --depth==0)return i==text.Length-1?text.Substring(1,i-1):text;}return text;
     }
+    static readonly Regex ParityCall=new Regex(@"^(?<name>tekmi|ciftmi)\((?<value>.*)\)$",RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    static readonly Regex OldParity=new Regex(@"^(?<value>[\p{L}_][\p{L}\p{Nd}_]*|[-+]?\d+(?:[.,]\d+)?)\s*%\s*2\s*(?<op>==|=|!=|<>)\s*(?<remainder>[01])$");
+    public static string UpdatedParity(string rule){
+        var match=OldParity.Match(rule.Trim());
+        if(!match.Success)return rule;
+        bool odd=match.Groups["remainder"].Value=="1";
+        var op=match.Groups["op"].Value;
+        if(op=="!="||op=="<>")odd=!odd;
+        return (odd?"tekmi(":"ciftmi(")+match.Groups["value"].Value+")";
+    }
     public static bool Compare(string condition,Dictionary<string,decimal> variables,Dictionary<string,string> strings=null){
         if(condition.Length>512)throw new FormatException("Koşul en fazla 512 karakter olabilir.");
         return Condition(condition,variables,strings,0);
@@ -70,6 +80,13 @@ class Arithmetic {
         }
         if(test.StartsWith("!") && !test.StartsWith("!="))return !Condition(test.Substring(1),vars,strings,depth+1);
         if(String.Equals(test,"true",StringComparison.OrdinalIgnoreCase)||test=="doğru")return true;if(String.Equals(test,"false",StringComparison.OrdinalIgnoreCase)||test=="yanlış")return false;
+        var parity=ParityCall.Match(UpdatedParity(test));
+        if(parity.Success){
+            decimal value=Value(parity.Groups["value"].Value,vars);
+            if(decimal.Truncate(value)!=value)throw new FormatException("Tek veya çift kontrolü için tam sayı gerekir.");
+            bool even=value%2==0;
+            return String.Equals(parity.Groups["name"].Value,"ciftmi",StringComparison.OrdinalIgnoreCase)==even;
+        }
         int at=-1;string comparison=null;foreach(var candidate in new[]{"==","!=","<>",">=","<=",">","<","="}){
             int n=FindOperator(test,candidate);if(n>=0 && (at<0||n<at)){at=n;comparison=candidate;}}
         if(at<0)throw new FormatException("Koşul örneği: sayi % 2 == 0");
@@ -90,7 +107,7 @@ class Engine {
     public readonly Dictionary<string,decimal> Variables=new Dictionary<string,decimal>(StringComparer.OrdinalIgnoreCase);
     public readonly Dictionary<string,string> TextValues=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
     static readonly CultureInfo Turkish=CultureInfo.GetCultureInfo("tr-TR");
-    public static string Number(decimal value){return value.ToString("G29",Turkish);}
+    public static string Number(decimal value){return value.ToString("0.############################",Turkish);}
     public Engine(Chart model){
         Model=model;
         var explicitStarts=model.Boxes.Where(b=>b.Kind==Shape.Start).ToList();
@@ -134,8 +151,8 @@ class Engine {
         if(label.Length>28)label=label.Substring(0,28)+"…";
         return label.Length==0?KindName(b.Kind):KindName(b.Kind)+" · "+label;
     }
-    static bool IsYes(string s){s=(s??"").Trim();return String.Equals(s,"Evet",StringComparison.OrdinalIgnoreCase)||String.Equals(s,"Yes",StringComparison.OrdinalIgnoreCase);}
-    static bool IsNo(string s){s=(s??"").Trim();return String.Compare(s,"Hayır",true,Turkish)==0||String.Equals(s,"Hayir",StringComparison.OrdinalIgnoreCase)||String.Equals(s,"No",StringComparison.OrdinalIgnoreCase);}
+    internal static bool IsYes(string s){s=(s??"").Trim();return String.Equals(s,"Evet",StringComparison.OrdinalIgnoreCase)||String.Equals(s,"Yes",StringComparison.OrdinalIgnoreCase);}
+    internal static bool IsNo(string s){s=(s??"").Trim();return String.Compare(s,"Hayır",true,Turkish)==0||String.Equals(s,"Hayir",StringComparison.OrdinalIgnoreCase)||String.Equals(s,"No",StringComparison.OrdinalIgnoreCase);}
     static readonly Regex NumberOnly=new Regex(@"^[-+]?[0-9][0-9.,]*$");
     public static List<Issue> Problems(Chart model){
         var list=new List<Issue>();
@@ -157,8 +174,8 @@ class Engine {
             if(IsBranch(b.Kind)){
                 if(exits.Count!=2)list.Add(new Issue(b,"Karardan tam iki ok çıkmalı. Biri Evet, diğeri Hayır."));
                 else if(!exits.Any(e=>IsYes(e.Label))||!exits.Any(e=>IsNo(e.Label)))list.Add(new Issue(b,"Okları 'Evet' ve 'Hayır' olarak etiketle."));
-                if(rule.Length==0 && !Regex.IsMatch(b.Label??"", @"[<>=!]|^(?:true|false|doğru|yanlış)$"))list.Add(new Issue(b,"Karara çift tıklayıp bir koşul seç."));
-                if(rule.Length>0 && !Regex.IsMatch(rule,@"(==|!=|>=|<=|>|<|=|true|false|doğru|yanlış)",RegexOptions.IgnoreCase))list.Add(new Issue(b,"Karar koşulunda karşılaştırma yok. Örnek: sayı % 2 == 0"));
+                if(rule.Length==0 && !Regex.IsMatch(b.Label??"", @"[<>=!]|^(?:true|false|doğru|yanlış)$|(?:tekmi|ciftmi)\s*\("))list.Add(new Issue(b,"Karara çift tıklayıp bir koşul seç."));
+                if(rule.Length>0 && !Regex.IsMatch(rule,@"(==|!=|>=|<=|>|<|=|true|false|doğru|yanlış|tekmi\s*\(|ciftmi\s*\()",RegexOptions.IgnoreCase))list.Add(new Issue(b,"Karar koşulunda karşılaştırma yok. Örnek: sayı % 2 == 0"));
             }else if(exits.Count>1)list.Add(new Issue(b,"Bu şekilden birden fazla ok çıkıyor. Dallanma için Karar ekle."));
             if((b.Kind==Shape.Process||b.Kind==Shape.Preparation) && rule.Length>0 && rule.IndexOf('=')<1){
                 list.Add(new Issue(b,NumberOnly.IsMatch(rule)
@@ -192,8 +209,8 @@ class Engine {
             new Preset("Sayı sınırın altındaysa","{v} < {n}",10,true,"Sayı {n} değerinin altındaysa Evet."),
             new Preset("Sayı sınırın üstündeyse","{v} > {n}",10,true,"Sayı {n} değerinin üstündeyse Evet."),
             new Preset("Sayı sınıra eşitse","{v} == {n}",0,true,"Sayı {n} değerine eşitse Evet."),
-            new Preset("Sayı çiftse","{v} % 2 == 0",0,false,"Sayı çiftse Evet."),
-            new Preset("Sayı tekse","{v} % 2 != 0",0,false,"Sayı tekse Evet."),
+            new Preset("Sayı çiftse","ciftmi({v})",0,false,"Sayı çiftse Evet."),
+            new Preset("Sayı tekse","tekmi({v})",0,false,"Sayı tekse Evet."),
             new Preset("Sayı sınıra bölünüyorsa","{v} % {n} == 0",3,true,"Sayı {n} değerine kalansız bölünüyorsa Evet.")
         };
         if(kind==Shape.Display)return new[]{
@@ -243,6 +260,10 @@ class Engine {
     }
     public static string GuessVariable(Shape kind,string rule){
         string r=(rule??"").Trim();Match m;
+        if(IsBranch(kind)){
+            m=Regex.Match(Arithmetic.UpdatedParity(r),@"^(?:tekmi|ciftmi)\((?<value>[^()]*)\)$",RegexOptions.IgnoreCase);
+            if(m.Success)return m.Groups["value"].Value.Trim();
+        }
         if(kind==Shape.Display){m=Regex.Match(r,@"\{\s*([\p{L}_][\p{L}\p{Nd}_]*)");if(m.Success)return m.Groups[1].Value;}
         m=Regex.Match(r,@"^(?:sayi\s*=\s*)?([-+]?\d+(?:[.,]\d+)?)\s*(?:[+*/%<>-]|==)");if(m.Success)return m.Groups[1].Value;
         m=Regex.Match(r,@"^([\p{L}_][\p{L}\p{Nd}_]*)\s*=");if(m.Success)return m.Groups[1].Value;
@@ -252,6 +273,7 @@ class Engine {
     public static bool MatchPreset(Shape kind,string rule,string label,out int index,out decimal number,out string variable){
         index=-1;number=0;variable=GuessVariable(kind,rule);
         string target=(rule??"").Trim();if(target.Length==0)return false;
+        if(IsBranch(kind))target=Arithmetic.UpdatedParity(target);
         var list=Presets(kind);
         for(int i=0;i<list.Length;i++){
             if(list[i].UsesNumber){
@@ -285,8 +307,8 @@ class Engine {
         string rule=(node.Rule??"").Trim();Edge next=null;
         try{
         if(IsBranch(node.Kind)){
-            var yes=exits.Where(e=>(String.Equals(e.Label.Trim(),"Evet",StringComparison.OrdinalIgnoreCase) || String.Equals(e.Label.Trim(),"Yes",StringComparison.OrdinalIgnoreCase))).ToList();
-            var no=exits.Where(e=>String.Compare(e.Label.Trim(),"Hayır",true,Turkish)==0 || String.Equals(e.Label.Trim(),"Hayir",StringComparison.OrdinalIgnoreCase) || String.Equals(e.Label.Trim(),"No",StringComparison.OrdinalIgnoreCase)).ToList();
+            var yes=exits.Where(e=>IsYes(e.Label)).ToList();
+            var no=exits.Where(e=>IsNo(e.Label)).ToList();
             if(exits.Count!=2 || yes.Count!=1 || no.Count!=1)throw new FormatException("Karardan iki ok çıkmalı. Birine Evet, diğerine Hayır yaz.");
             if(rule.Length==0)rule=node.Label??"";
             bool result=Arithmetic.Compare(rule,Variables,TextValues);next=result?yes[0]:no[0];log+=" → "+next.Label;
@@ -303,7 +325,8 @@ class Engine {
             }
             if(node.Kind==Shape.Function){log+=" → "+LessonExamples.Function(node,Variables,TextValues);}
             else if(Input && ReadsText(node)){string name=rule.Length==0?"metin":rule;CheckName(name);TextValues[name]=input??"";Variables.Remove(name);log+=" → "+name+" = "+TextValues[name];}
-            else if(Input){decimal number;if(!ReadNumber(input,out number) || (node.ActionId=="integer" && decimal.Truncate(number)!=number))throw new FormatException("Geçerli bir sayı gir.");
+            else if(Input){decimal number;if(!ReadNumber(input,out number))throw new FormatException("Geçerli bir sayı gir.");
+                if(node.ActionId=="integer" && decimal.Truncate(number)!=number)throw new FormatException("Geçerli bir tam sayı gir.");
                 string name=rule.Length==0?"sayi":rule;CheckName(name);Variables[name]=number;TextValues.Remove(name);log+=" → "+name+" = "+Number(number);}
             else if(node.Kind==Shape.Delay){log+=" → "+Number(node.DelaySeconds)+" saniye";}
             else if(node.Kind==Shape.Display || (node.Kind==Shape.Data && node.DataOutput)){string text=rule.Length==0?node.Label:rule;
