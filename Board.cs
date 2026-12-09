@@ -16,7 +16,7 @@ class Board:Control {
     public Box Active;
     public Box Fault;
     public Edge Traversed;
-    public bool ShowGrid=true, Snap=false;
+    public bool ShowGrid=true, Snap=true;
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool Ortho {get{return Doc.OrthogonalArrows==true;}set{Doc.OrthogonalArrows=value;}}
     public float Zoom=1;
@@ -123,29 +123,16 @@ class Board:Control {
         if(dist<.001f)return new PointF(cx,cy);
         dx/=dist;dy/=dist;float low=0,high=Math.Max(from.Width,from.Height)*1.4f;
         using(var p=Style.Path(kind,from)){
-            for(int i=0;i<10;i++){float m=(low+high)/2;if(p.IsVisible(cx+dx*m,cy+dy*m))low=m;else high=m;}
+            for(int i=0;i<16;i++){float m=(low+high)/2;if(p.IsVisible(cx+dx*m,cy+dy*m))low=m;else high=m;}
         }
         return new PointF(cx+dx*low,cy+dy*low);
     }
 
-    sealed class CachedRoute{
-        public RectangleF From,To;public Shape FromKind,ToKind;public bool Ortho;public PointF[] Points;
-    }
-    readonly Dictionary<Edge,CachedRoute> routeCache=new Dictionary<Edge,CachedRoute>();
-    public PointF[] RouteFor(Edge e){return RouteFor(e,Doc.Boxes.ToDictionary(x=>x.Id));}
-    PointF[] RouteFor(Edge e,Dictionary<string,Box> map){
+    public PointF[] RouteFor(Edge e){
+        var map=Doc.Boxes.ToDictionary(x=>x.Id);
         Box a,b;if(!map.TryGetValue(e.From,out a) || !map.TryGetValue(e.To,out b))return null;
         RectangleF ra=a.Bounds(),rb=b.Bounds();
-        bool ortho=Doc.OrthogonalArrows??e.Ortho;
-        CachedRoute cached;
-        if(routeCache.TryGetValue(e,out cached) && cached.From==ra && cached.To==rb && cached.FromKind==a.Kind && cached.ToKind==b.Kind && cached.Ortho==ortho)return cached.Points;
-        var points=ComputeRoute(a,b,ra,rb,ortho);
-        if(routeCache.Count>Doc.Edges.Count+100)routeCache.Clear();
-        routeCache[e]=new CachedRoute{From=ra,To=rb,FromKind=a.Kind,ToKind=b.Kind,Ortho=ortho,Points=points};
-        return points;
-    }
-    static PointF[] ComputeRoute(Box a,Box b,RectangleF ra,RectangleF rb,bool ortho){
-        if(!ortho){
+        if(!(Doc.OrthogonalArrows??e.Ortho)){
             return new[]{Boundary(a.Kind,ra,rb),Boundary(b.Kind,rb,ra)};
         }
         float acx=ra.X+ra.Width/2,acy=ra.Y+ra.Height/2,bcx=rb.X+rb.Width/2,bcy=rb.Y+rb.Height/2;
@@ -193,8 +180,7 @@ class Board:Control {
     Box Hit(PointF p){for(int i=Doc.Boxes.Count-1;i>=0;i--){var b=Doc.Boxes[i];using(var path=Style.Path(b.Kind,b.Bounds()))if(path.IsVisible(p))return b;}return null;}
     bool InSel(PointF p){foreach(var b in Sel)using(var path=Style.Path(b.Kind,b.Bounds()))if(path.IsVisible(p))return true;return false;}
     Edge HitEdge(PointF p){
-        var map=Doc.Boxes.ToDictionary(x=>x.Id);
-        foreach(var e in Doc.Edges.AsEnumerable().Reverse()){var pts=RouteFor(e,map);if(pts==null)continue;
+        foreach(var e in Doc.Edges.AsEnumerable().Reverse()){var pts=RouteFor(e);if(pts==null)continue;
             if(Distance(p,pts)<7/Zoom)return e;
             if(e.Label.Length>0){var a=LabelAnchor(pts);float w=Math.Max(34,e.Label.Length*9.4f);if(new RectangleF(a.X-w/2,a.Y-12,w,24).Contains(p))return e;}}
         return null;
@@ -279,7 +265,7 @@ class Board:Control {
             bool free=(ModifierKeys & Keys.Alt)==Keys.Alt;
             if(Snap && !free){nx=(float)Math.Round(nx/8f)*8f;ny=(float)Math.Round(ny/8f)*8f;}
             vGuide=float.NaN;hGuide=float.NaN;
-            if(!free && (ModifierKeys & Keys.Shift)==Keys.Shift){
+            if(!free){
                 float tol=7/Zoom,adjX=0,adjY=0,bx=tol,by=tol;
                 SizeF size=lead.Bounds().Size;
                 RectangleF pr=new RectangleF(nx-size.Width/2,ny-size.Height/2,size.Width,size.Height);
@@ -345,13 +331,8 @@ class Board:Control {
         base.OnPaint(e);var g=e.Graphics;
         if(ShowGrid){
             float gap=24*Zoom;while(gap<13)gap*=2;
-            int tile=(int)Math.Round(gap);
-            using(var pattern=new Bitmap(tile,tile))
-            using(var dots=Graphics.FromImage(pattern))
-            using(var dot=new SolidBrush(Color.FromArgb(212,219,217))){
-                dots.Clear(BackColor);dots.FillRectangle(dot,0,0,1.5f,1.5f);
-                using(var texture=new TextureBrush(pattern)){texture.TranslateTransform(ox%tile,oy%tile);g.FillRectangle(texture,ClientRectangle);}
-            }
+            using(var brush=new SolidBrush(Color.FromArgb(212,219,217)))
+                for(float x=ox%gap;x<Width;x+=gap)for(float y=oy%gap;y<Height;y+=gap)g.FillRectangle(brush,x,y,1.5f,1.5f);
         }
         g.TranslateTransform(ox,oy);g.ScaleTransform(Zoom,Zoom);
         DrawDoc(g,true);
@@ -376,14 +357,12 @@ class Board:Control {
         }
     }
 
-    readonly Dictionary<string,float> fontSizes=new Dictionary<string,float>();
     public void DrawDoc(Graphics g,bool interactive){
         g.SmoothingMode=SmoothingMode.AntiAlias;
         g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAlias;
-        var map=Doc.Boxes.ToDictionary(x=>x.Id);
         using(var ink=new SolidBrush(Style.Ink))using(var fmt=Style.Center())using(var labelFont=Style.Font(13,true)){
             foreach(var e in Doc.Edges){
-                var pts=RouteFor(e,map);if(pts==null)continue;
+                var pts=RouteFor(e);if(pts==null)continue;
                 bool hot=interactive && (Wire==e || Traversed==e);
                 Color color=e.Stroke!=-1?Color.FromArgb(e.Stroke):(hot?Style.Accent:Color.FromArgb(83,99,110));
                 float width=(e.Width>0?e.Width:2)*(hot?1.5f:1);
@@ -420,13 +399,7 @@ class Board:Control {
                 }
                 string caption=b.Kind==Shape.Delay?b.Label+"\n"+Engine.Number(b.DelaySeconds)+" sn":b.Label;
                 RectangleF area=Style.TextRect(b.Kind,r);
-                float fontSize;
-                string key=caption+"|"+b.Kind+"|"+area.Size+"|"+b.FontSize+"|"+g.DpiX+"|"+g.DpiY+"|"+Zoom;
-                if(!fontSizes.TryGetValue(key,out fontSize)){
-                    using(var fitted=Style.Fit(g,caption,b.Kind,area,b.FontSize))fontSize=fitted.Size;
-                    if(fontSizes.Count>2048)fontSizes.Clear();fontSizes[key]=fontSize;
-                }
-                using(var f=Style.Font(fontSize,b.Kind!=Shape.Note))g.DrawString(caption,f,ink,area,fmt);
+                using(var f=Style.Fit(g,caption,b.Kind,area,b.FontSize))g.DrawString(caption,f,ink,area,fmt);
             }
             if(interactive && Sel.Count>1){
                 RectangleF u=Sel[0].Bounds();for(int i=1;i<Sel.Count;i++)u=RectangleF.Union(u,Sel[i].Bounds());
