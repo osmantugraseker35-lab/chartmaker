@@ -26,4 +26,8 @@ dotnet publish ChartMakerOsman.csproj -c Release
 
 Çıktı: `bin/Release/net10.0-windows/win-x64/publish/ChartMakerOsman.exe`.
 
-Projede MIT lisansı kullanılır. `work` klasöründeki eski `.akis` dosyaları geriye dönük uyumluluk örnekleridir.
+## Lisans
+
+Bu sürüm [Chart Maker Osman Ücretsiz Dağıtım Lisansı](LICENSE) koşullarıyla yayımlanır. Uygulamayı ve değiştirdiğin sürümleri ücretsiz paylaşabilirsin. Satış, ücretli indirme ve ücretli paket içinde dağıtım yasaktır. Daha önce MIT ile yayımlanan sürümler kendi lisans koşullarını korur.
+
+`work` klasöründeki eski `.akis` dosyaları geriye dönük uyumluluk örnekleridir.

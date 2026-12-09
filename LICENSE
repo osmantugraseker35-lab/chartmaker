@@ -1,21 +1,25 @@
-MIT License
+Chart Maker Osman Ücretsiz Dağıtım Lisansı — 1.0
 
-Copyright (c) 2026 Osman
+Telif hakkı © 2026 Osman
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Bu lisans, bu koşullarla yayımlanan Chart Maker Osman kaynak kodunu,
+uygulamasını ve belgelerini kapsar.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+Herhangi bir kişi yazılımı ücretsiz olarak kullanabilir, kopyalayabilir,
+değiştirebilir, derleyebilir, yayımlayabilir ve dağıtabilir. Bu izin,
+yazılımın değiştirilmiş sürümleri için de geçerlidir.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+Yazılımın tamamını, önemli bir bölümünü veya değiştirilmiş sürümünü
+satmak yasaktır. Bunları indirmek veya edinmek için ücret istenemez ve
+bunlar ücretli bir paketin parçası olarak dağıtılamaz.
+
+Dağıtılan kaynak ve derlenmiş kopyalarda telif bildirimi ve bu lisans
+metni korunmalıdır. Yazılımı veya değiştirilmiş sürümünü dağıtırken
+alıcıya bu lisansın izin verdiği haklar ve koşullar sunulmalıdır.
+
+Önceden başka bir lisansla yayımlanan kopyaların koşulları değişmez.
+Üçüncü taraf bileşenleri kendi lisanslarına tabidir.
+
+Yazılım olduğu gibi sunulur. Uygulanabilir hukukun izin verdiği ölçüde
+yazılım için garanti verilmez ve telif hakkı sahibi kullanımından doğan
+zararlardan sorumlu tutulamaz.
