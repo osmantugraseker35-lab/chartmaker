@@ -58,7 +58,8 @@ class Editor:Form {
         ClientSize=new Size(Math.Min(1240,screen.Width-32),Math.Min(790,screen.Height-58));
 
         var top=new Panel{Dock=DockStyle.Top,Height=62,BackColor=Dark};
-        var brand=Caption("Chart Maker Osman",21,true,Color.White);Put(top,brand,17,9,220,44);
+        var brand=Caption("Chart Maker Osman",21,true,Color.White);Put(top,brand,17,6,245,28);
+        Put(top,Caption("Made by Osman Tuğra Şeker",12,false,Color.FromArgb(205,224,220)),18,34,244,18);
         var files=new FlowLayoutPanel{Dock=DockStyle.Right,Width=390,Padding=new Padding(0,14,0,0),WrapContents=false};
         files.Controls.Add(ButtonFor("▶  Çalıştır",()=>RunChart(true,false),95,Color.FromArgb(177,238,207),Dark,"Şemayı çalıştır (F5)"));
         files.Controls.Add(ButtonFor("Adım adım",()=>RunChart(false,false),92,Color.FromArgb(52,78,78),Color.White,"Birer adım ilerle (F10)"));
