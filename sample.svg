@@ -7,12 +7,10 @@
 <polygon points="0,196.5 5,185.5 -5,185.5" fill="#53636E"/>
 <path d="M-34.76,274.5 L-119.1,348.5" fill="none" stroke="#53636E" stroke-width="2"/>
 <polygon points="-119.1,348.5 -107.53,345 -114.13,337.49" fill="#53636E"/>
-<rect x="-98.93" y="300.5" width="44" height="22" fill="#ffffff"/>
-<text x="-76.93" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#1D2837" text-anchor="middle"><tspan x="-76.93" y="311.5" dominant-baseline="middle">Evet</tspan></text>
+<text x="-95.67" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#1D2837" text-anchor="middle"><tspan x="-95.67" y="290.14" dominant-baseline="middle">Evet</tspan></text>
 <path d="M34.76,274.5 L119.1,348.5" fill="none" stroke="#53636E" stroke-width="2"/>
 <polygon points="119.1,348.5 114.13,337.49 107.53,345" fill="#53636E"/>
-<rect x="54.93" y="300.5" width="44" height="22" fill="#ffffff"/>
-<text x="76.93" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#1D2837" text-anchor="middle"><tspan x="76.93" y="311.5" dominant-baseline="middle">Hayır</tspan></text>
+<text x="97.72" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#1D2837" text-anchor="middle"><tspan x="97.72" y="287.81" dominant-baseline="middle">Hayır</tspan></text>
 <path d="M-116.25,410.5 L-40.02,470.5" fill="none" stroke="#53636E" stroke-width="2"/>
 <polygon points="-40.02,470.5 -45.57,459.77 -51.76,467.63" fill="#53636E"/>
 <path d="M116.25,410.5 L40.02,470.5" fill="none" stroke="#53636E" stroke-width="2"/>

@@ -1,10 +1,10 @@
-# Chart Maker Osman
+# flowchartmakerots
 
 Windows için Türkçe akış şeması düzenleyicisi. Akış çiz, adım adım çalıştır ve sonucu test et.
 
 ## Windows x64 sürümünü indir
 
-[GitHub Actions derlemeleri](https://github.com/osmantugraseker35-lab/flowchartmaker/actions/workflows/windows.yml) sayfasında `main` dalının en son başarılı çalıştırmasını aç. **Artifacts** bölümünden **ChartMakerOsman-win-x64** paketini indir. ZIP'i açıp `ChartMakerOsman.exe` dosyasını çalıştır. EXE, .NET çalışma zamanını içerir.
+[GitHub Actions derlemeleri](https://github.com/osmantugraseker35-lab/flowchartmaker/actions/workflows/windows.yml) sayfasında `main` dalının en son başarılı çalıştırmasını aç. **Artifacts** bölümünden **flowchartmakerots-win-x64** paketini indir. ZIP'i açıp `flowchartmakerots.exe` dosyasını çalıştır. EXE, .NET çalışma zamanını içerir.
 
 Dosya listesinde bulunan eski EXE kopyaları önceki derlemelerdir. Güncel sürüm için yukarıdaki paketi seç.
 
@@ -24,7 +24,7 @@ Windows'ta .NET 10 SDK ile:
 dotnet publish ChartMakerOsman.csproj -c Release
 ```
 
-Çıktı: `bin/Release/net10.0-windows/win-x64/publish/ChartMakerOsman.exe`.
+Çıktı: `bin/Release/net10.0-windows/win-x64/publish/flowchartmakerots.exe`.
 
 ## Lisans
 

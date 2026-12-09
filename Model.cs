@@ -208,8 +208,8 @@ public class Chart {
                 var d = (Chart)Ser.Deserialize(reader); d.Validate(); return d;
             }
         } catch (InvalidDataException) { throw; }
-        catch (XmlException) { throw new InvalidDataException("Bu dosya bir akış şeması değil ya da bozuk.\nChart Maker Osman .akis dosyalarını açar."); }
-        catch (InvalidOperationException) { throw new InvalidDataException("Bu dosya bir akış şeması değil ya da bozuk.\nChart Maker Osman .akis dosyalarını açar."); }
+        catch (XmlException) { throw new InvalidDataException("Bu dosya bir akış şeması değil ya da bozuk.\nflowchartmakerots .akis dosyalarını açar."); }
+        catch (InvalidOperationException) { throw new InvalidDataException("Bu dosya bir akış şeması değil ya da bozuk.\nflowchartmakerots .akis dosyalarını açar."); }
     }
     public static void Atomic(string file, Action<Stream> write) {
         string dir = Path.GetDirectoryName(Path.GetFullPath(file));
@@ -278,15 +278,16 @@ static class Style {
             p.AddBezier(r.Right, r.Bottom - h * .14f, x + w * .65f, y + h * .48f, x + w * .35f, y + h * 1.21f, x, r.Bottom - h * .14f);
             p.CloseFigure();
         } else if (shape == Shape.Delay) {
-            p.AddLine(x, y, x + w - h / 2, y);
-            p.AddArc(r.Right - h, y, h, h, 270, 180);
-            p.AddLine(x + w - h / 2, r.Bottom, x, r.Bottom);
+            float cap=Math.Min(h,w*.8f);
+            p.AddLine(x, y, x + w - cap / 2, y);
+            p.AddArc(r.Right - Math.Min(h,w*.8f), y, Math.Min(h,w*.8f), h, 270, 180);
+            p.AddLine(r.Right - Math.Min(h,w*.8f)/2, r.Bottom, x, r.Bottom);
             p.CloseFigure();
         } else if (shape == Shape.ManualInput) p.AddPolygon(new[] { new PointF(x, y + h * .27f), new PointF(r.Right, y), new PointF(r.Right, r.Bottom), new PointF(x, r.Bottom) });
         else if (shape == Shape.Display) {
-            p.AddLines(new[] { new PointF(x, y + h / 2), new PointF(x + w * .12f, y), new PointF(r.Right - h / 2, y) });
-            p.AddArc(r.Right - h, y, h, h, 270, 180);
-            p.AddLine(r.Right - h / 2, r.Bottom, x + w * .12f, r.Bottom);
+            p.AddLines(new[] { new PointF(x, y + h / 2), new PointF(x + w * .12f, y), new PointF(r.Right - Math.Min(h,w*.8f)/2, y) });
+            p.AddArc(r.Right - Math.Min(h,w*.8f), y, Math.Min(h,w*.8f), h, 270, 180);
+            p.AddLine(r.Right - Math.Min(h,w*.8f)/2, r.Bottom, x + w * .12f, r.Bottom);
             p.CloseFigure();
         } else if (shape == Shape.Preparation || shape == Shape.Loop) p.AddPolygon(new[] { new PointF(x, y + h / 2), new PointF(x + w * .12f, y), new PointF(r.Right - w * .12f, y), new PointF(r.Right, y + h / 2), new PointF(r.Right - w * .12f, r.Bottom), new PointF(x + w * .12f, r.Bottom) });
         else if (shape == Shape.ManualWork) p.AddPolygon(new[] { new PointF(x, y), new PointF(r.Right, y), new PointF(r.Right - w * .15f, r.Bottom), new PointF(x + w * .15f, r.Bottom) });
@@ -296,7 +297,7 @@ static class Style {
             p.AddPolygon(new[] { new PointF(x, y), new PointF(r.Right - f, y), new PointF(r.Right, y + f), new PointF(r.Right, r.Bottom), new PointF(x, r.Bottom) });
         } else if (shape == Shape.Subprocess) p.AddRectangle(r);
         else {
-            float d = (shape == Shape.Terminal || shape == Shape.Start || shape == Shape.End) ? h : Math.Min(12, h * .3f);
+            float d = (shape == Shape.Terminal || shape == Shape.Start || shape == Shape.End) ? Math.Min(w,h) : Math.Min(w, Math.Min(12, h * .3f));
             p.AddArc(x, y, d, d, 180, 90); p.AddArc(r.Right - d, y, d, d, 270, 90);
             p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(x, r.Bottom - d, d, d, 90, 90);
             p.CloseFigure();

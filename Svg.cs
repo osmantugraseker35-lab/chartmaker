@@ -51,13 +51,13 @@ static class Svg {
                 return "<path d=\"M" + N(x) + "," + N(y) + " L" + N(x + w) + "," + N(y) + " L" + N(x + w) + "," + N(y + h * .86f) +
                        " C" + N(x + w * .65f) + "," + N(y + h * .48f) + " " + N(x + w * .35f) + "," + N(y + h * 1.21f) + " " + N(x) + "," + N(y + h * .86f) + " Z\"";
             case Shape.Display:
-                return "<path d=\"M" + N(x) + "," + N(y + h / 2) + " L" + N(x + w * .12f) + "," + N(y) + " L" + N(x + w - h / 2) + "," + N(y) +
-                       " A" + N(h / 2) + "," + N(h / 2) + " 0 0 1 " + N(x + w - h / 2) + "," + N(y + h) + " L" + N(x + w * .12f) + "," + N(y + h) + " Z\"";
+                return "<path d=\"M" + N(x) + "," + N(y + h / 2) + " L" + N(x + w * .12f) + "," + N(y) + " L" + N(x + w - Math.Min(h,w*.8f) / 2) + "," + N(y) +
+                       " A" + N(Math.Min(h,w*.8f) / 2) + "," + N(h / 2) + " 0 0 1 " + N(x + w - Math.Min(h,w*.8f) / 2) + "," + N(y + h) + " L" + N(x + w * .12f) + "," + N(y + h) + " Z\"";
             case Shape.Delay:
-                return "<path d=\"M" + N(x) + "," + N(y) + " L" + N(x + w - h / 2) + "," + N(y) +
-                       " A" + N(h / 2) + "," + N(h / 2) + " 0 0 1 " + N(x + w - h / 2) + "," + N(y + h) + " L" + N(x) + "," + N(y + h) + " Z\"";
+                return "<path d=\"M" + N(x) + "," + N(y) + " L" + N(x + w - Math.Min(h,w*.8f) / 2) + "," + N(y) +
+                       " A" + N(Math.Min(h,w*.8f) / 2) + "," + N(h / 2) + " 0 0 1 " + N(x + w - Math.Min(h,w*.8f) / 2) + "," + N(y + h) + " L" + N(x) + "," + N(y + h) + " Z\"";
             default: {
-                float rx = (k == Shape.Terminal || k == Shape.Start || k == Shape.End) ? h / 2 : Math.Min(10, h * .3f);
+                float rx = (k == Shape.Terminal || k == Shape.Start || k == Shape.End) ? Math.Min(w,h)/2 : Math.Min(Math.Min(w,h)/2,Math.Min(10,h*.3f));
                 return "<rect x=\"" + N(x) + "\" y=\"" + N(y) + "\" width=\"" + N(w) + "\" height=\"" + N(h) + "\" rx=\"" + N(rx) + "\" ry=\"" + N(rx) + "\"";
             }
         }

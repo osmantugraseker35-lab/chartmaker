@@ -8,8 +8,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 
-[assembly:AssemblyTitle("Chart Maker Osman")]
-[assembly:AssemblyProduct("Chart Maker Osman")]
+[assembly:AssemblyTitle("flowchartmakerots")]
+[assembly:AssemblyProduct("flowchartmakerots")]
 [assembly:AssemblyDescription("Türkçe akış şeması düzenleyicisi")]
 [assembly:AssemblyVersion("3.1.0.0")]
 
@@ -51,14 +51,14 @@ class Editor:Form {
     static ToolStripMenuItem Item(string text,EventHandler h,Keys keys){return new ToolStripMenuItem(text,null,h,keys.ToString());}
 
     public Editor(string initial){
-        Text="Chart Maker Osman";Font=Style.Font(14);BackColor=Color.White;
+        Text="flowchartmakerots";Font=Style.Font(14);BackColor=Color.White;
         Icon=Program.WindowIcon;StartPosition=FormStartPosition.CenterScreen;
         AutoScaleMode=AutoScaleMode.None;MinimumSize=new Size(1120,660);AllowDrop=true;
         var screen=Screen.PrimaryScreen.WorkingArea;
         ClientSize=new Size(Math.Min(1240,screen.Width-32),Math.Min(790,screen.Height-58));
 
         var top=new Panel{Dock=DockStyle.Top,Height=62,BackColor=Dark};
-        var brand=Caption("Chart Maker Osman",21,true,Color.White);Put(top,brand,17,6,245,28);
+        var brand=Caption("flowchartmakerots",21,true,Color.White);Put(top,brand,17,6,245,28);
         Put(top,Caption("Made by Osman Tuğra Şeker",12,false,Color.FromArgb(205,224,220)),18,34,244,18);
         var files=new FlowLayoutPanel{Dock=DockStyle.Right,Width=390,Padding=new Padding(0,14,0,0),WrapContents=false};
         files.Controls.Add(ButtonFor("▶  Çalıştır",()=>RunChart(true,false),95,Color.FromArgb(177,238,207),Dark,"Şemayı çalıştır (F5)"));
@@ -253,7 +253,7 @@ class Editor:Form {
     void RefreshState(){
         string name=file==null?untitled:Path.GetFileNameWithoutExtension(file);
         title.Text=name+(dirty?" *":"");
-        string caption=title.Text+" — Chart Maker Osman";
+        string caption=title.Text+" — flowchartmakerots";
         if(Text!=caption)Text=caption;
         counts.Text=board.Doc.Boxes.Count+" şekil   ·   "+board.Doc.Edges.Count+" ok";
         zoom.Text="%"+Math.Round(board.Zoom*100);
@@ -470,10 +470,10 @@ class Editor:Form {
     void NewChart(){if(Confirm())LoadChart(new Chart(),null,"Adsız şema");}
     bool Confirm(){
         if(!dirty)return true;
-        var result=MessageBox.Show(this,"Değişiklikler kaydedilsin mi?","Chart Maker Osman",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question);
+        var result=MessageBox.Show(this,"Değişiklikler kaydedilsin mi?","flowchartmakerots",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question);
         return result==DialogResult.No || (result==DialogResult.Yes && Save(false));
     }
-    void Error(string action,Exception ex){MessageBox.Show(this,action+"\n\n"+ex.GetBaseException().Message,"Chart Maker Osman",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+    void Error(string action,Exception ex){MessageBox.Show(this,action+"\n\n"+ex.GetBaseException().Message,"flowchartmakerots",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
     const string Filter="Akış şeması (*.akis)|*.akis";
     bool Save(bool choose){
         string path=file;
@@ -595,7 +595,7 @@ static class Program{
             if(chart!=null){Application.Run(new Runner(chart,true,false,true));return;}
             editorImage=image;
         }catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
-        catch(Exception ex){MessageBox.Show(ex.Message,"Chart Maker Osman");return;}
+        catch(Exception ex){MessageBox.Show(ex.Message,"flowchartmakerots");return;}
         Application.Run(new Editor(args.Length==1?args[0]:null));
     }
 }

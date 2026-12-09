@@ -32,7 +32,7 @@ class Runner:Form {
     }
     public Runner(Chart chart,bool auto,bool demonstration,bool standalone=false){
         model=chart;automatic=auto;demo=demonstration;
-        Text="Chart Maker Osman  ·  Şemayı çalıştır";StartPosition=FormStartPosition.CenterParent;
+        Text="flowchartmakerots  ·  Şemayı çalıştır";StartPosition=FormStartPosition.CenterParent;
         Icon=Program.WindowIcon;Font=Style.Font(14);BackColor=Color.White;MinimumSize=new Size(730,520);
         var screen=Screen.PrimaryScreen.WorkingArea;ClientSize=new Size(Math.Min(1010,screen.Width-35),Math.Min(670,screen.Height-60));
         var bar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=54,BackColor=Color.FromArgb(28,49,51),Padding=new Padding(12,10,0,0),WrapContents=false};
