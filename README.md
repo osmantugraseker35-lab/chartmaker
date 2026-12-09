@@ -4,9 +4,9 @@ Windows için Türkçe akış şeması düzenleyicisi. Akış çiz, adım adım 
 
 ## Windows x64 sürümünü indir
 
-[GitHub Actions derlemeleri](https://github.com/osmantugraseker35-lab/flowchartmaker/actions/workflows/windows.yml) sayfasında `main` dalının en son başarılı çalıştırmasını aç. **Artifacts** bölümünden **flowchartmakerots-win-x64** paketini indir. ZIP'i açıp `flowchartmakerots.exe` dosyasını çalıştır. EXE, .NET çalışma zamanını içerir.
+Ana dosya listesindeki [flowchartmakerots.exe](https://github.com/osmantugraseker35-lab/flowchartmaker/raw/refs/heads/main/flowchartmakerots.exe) dosyasını indirip çalıştır. EXE, .NET çalışma zamanını içerir. [GitHub Actions](https://github.com/osmantugraseker35-lab/flowchartmaker/actions/workflows/windows.yml) üzerinde ayrıca ZIP paketi vardır.
 
-Güncel EXE yalnızca yukarıdaki Actions paketindedir. Kaynak dosyaları depoda, Windows çalıştırılabilir dosyası pakette bulunur.
+Güncel EXE hem ana dizinde hem Actions paketindedir.
 
 ## Kullanım
 
@@ -31,3 +31,4 @@ dotnet publish flowchartmakerots.csproj -c Release
 Bu sürüm [Chart Maker Osman Ücretsiz Dağıtım Lisansı](LICENSE) koşullarıyla yayımlanır. Uygulamayı ve değiştirdiğin sürümleri ücretsiz paylaşabilirsin. Satış, ücretli indirme ve ücretli paket içinde dağıtım yasaktır. Daha önce MIT ile yayımlanan sürümler kendi lisans koşullarını korur.
 
 `work` klasöründeki eski `.akis` dosyaları geriye dönük uyumluluk örnekleridir.
+
