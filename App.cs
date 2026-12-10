@@ -70,9 +70,7 @@ class Editor:Form {
         menu.Items.Add(Item("Kaydet   Ctrl+S",(s,e)=>Save(false)));
         menu.Items.Add(Item("Farklı kaydet…",(s,e)=>Save(true)));
         menu.Items.Add(new ToolStripSeparator());
-        var templates=new ToolStripMenuItem("Şablonlar");
-        for(int i=0;i<Chart.TemplateNames().Length;i++){int which=i;templates.DropDownItems.Add(Item(Chart.TemplateNames()[i],(s,e)=>{if(Confirm())LoadChart(Chart.Template(which),null,Chart.TemplateNames()[which]);}));}
-        menu.Items.Add(templates);menu.Items.Add(Item("Test senaryoları…",(s,e)=>LessonExamples.TestDialog(this,board.Doc)));
+        menu.Items.Add(Item("Test senaryoları…",(s,e)=>LessonExamples.TestDialog(this,board.Doc)));
         menu.Items.Add(new ToolStripSeparator());
         exportPng=Item("PNG olarak aktar…",(s,e)=>ExportPng());
         exportSvg=Item("SVG olarak aktar…",(s,e)=>ExportSvg());
