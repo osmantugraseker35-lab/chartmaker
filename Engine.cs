@@ -35,6 +35,11 @@ class Arithmetic {
     static double ElementValue(string name,double at,Dictionary<string,double> variables){
         double v;if(!variables.TryGetValue(ElementKey(name,at),out v))throw new FormatException(name+"["+Engine.Number(at)+"]: dizide böyle bir konum yok ya da değer verilmemiş.");return v;
     }
+    // Math.Round(double) takes at most 15 digits; 16–20 go through decimal, and a value too large for decimal has no such digits anyway.
+    static double RoundTo(double v,int digits){
+        if(digits<=15)return Math.Round(v,digits,MidpointRounding.AwayFromZero);
+        try{return (double)Math.Round((decimal)v,digits,MidpointRounding.AwayFromZero);}catch(OverflowException){return v;}
+    }
     static double Fn(string name,double v){
         double d=(double)v;
         switch(name.ToLowerInvariant()){
@@ -81,7 +86,7 @@ class Arithmetic {
                     }else if(String.Equals(name,"pi",StringComparison.OrdinalIgnoreCase)){if(!Take(')'))throw new FormatException("Kapanış parantezi eksik.");value=(double)Math.PI;}
                     else{fnDepth++;double arg=Sum(),second=0;bool two=Take(',');if(two)second=Sum();fnDepth--;if(!Take(')'))throw new FormatException("Kapanış parantezi eksik.");
                         if(two){if(!String.Equals(name,"tofixed",StringComparison.OrdinalIgnoreCase)&&!String.Equals(name,"round",StringComparison.OrdinalIgnoreCase))throw new FormatException(name+"() tek değer alır.");
-                            if(second<0||second>20||second!=Math.Truncate(second))throw new FormatException("Ondalık basamak sayısı 0 ile 20 arasında tam sayı olmalı.");value=Math.Round(arg,(int)second,MidpointRounding.AwayFromZero);}
+                            if(second<0||second>20||second!=Math.Truncate(second))throw new FormatException("Ondalık basamak sayısı 0 ile 20 arasında tam sayı olmalı.");value=RoundTo(arg,(int)second);}
                         else value=Fn(name,arg);}
                 }
                 else if(pos<text.Length && text[pos]=='['){
@@ -116,8 +121,10 @@ class Arithmetic {
     static readonly Regex OldParity=new Regex(@"^(?<value>[\p{L}_][\p{L}\p{Nd}_]*|[-+]?\d+(?:[.,]\d+)?)\s*%\s*2\s*(?<op>==|=|!=|<>)\s*(?<remainder>[01])$");
     public static string UpdatedParity(string rule){
         var match=OldParity.Match(rule.Trim());
-        if(!match.Success)return rule;
-        bool odd=match.Groups["remainder"].Value=="1";
+        // only "% 2 == 0" / "% 2 != 0" mean even/odd for every whole number; "-3 % 2" is -1, so "x % 2 == 1"
+        // is false for negative odd numbers (as in Flowgorithm) and must be evaluated as written
+        if(!match.Success || match.Groups["remainder"].Value!="0")return rule;
+        bool odd=false;
         var op=match.Groups["op"].Value;
         if(op=="!="||op=="<>")odd=!odd;
         return (odd?"tekmi(":"ciftmi(")+match.Groups["value"].Value+")";
@@ -628,8 +635,9 @@ class Engine {
                 log+=" → "+ApplyAssignments(rule,Variables,TextValues,Types);}
         }
         }catch(Exception ex){
-            if(!(ex is FormatException) && !(ex is OverflowException) && !(ex is DivideByZeroException))throw;
-            string detail=ex is FormatException?ex.Message:(ex is OverflowException?"Sonuç bu şema için çok büyük.":"Sıfıra bölme yok.");
+            // ArgumentException: a .NET limit reached by an unusual value; reported like any other step error instead of escaping
+            if(!(ex is FormatException) && !(ex is OverflowException) && !(ex is DivideByZeroException) && !(ex is ArgumentException))throw;
+            string detail=ex is FormatException?ex.Message:ex is OverflowException?"Sonuç bu şema için çok büyük.":ex is DivideByZeroException?"Sıfıra bölme yok.":"Hesaplanamadı: "+ex.Message;
             string prefix=Name(node)+": ";
             if(detail.StartsWith(prefix,StringComparison.Ordinal))throw;
             throw new FormatException(prefix+detail);

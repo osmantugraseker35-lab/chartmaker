@@ -488,7 +488,7 @@ static class Formats {
         }
         public readonly Dictionary<string, int> ArrayDecl = new Dictionary<string, int>();
         public readonly HashSet<string> TextArray = new HashSet<string>();
-        public readonly HashSet<string> IntArray = new HashSet<string>();
+        public readonly HashSet<string> IntArray = new HashSet<string>(); public readonly HashSet<string> BoolArray = new HashSet<string>();
         void Declare(string name, string type) {
             int br = name.IndexOf('[');
             if (br >= 0) { name = name.Substring(0, br).Trim(); if (!ArrayDecl.ContainsKey(name)) ArrayDecl[name] = 100; return; }
@@ -741,8 +741,8 @@ static class Formats {
                 int colon = name.IndexOf(':'); if (colon > 0) { declared = name.Substring(colon + 1).Trim(); name = name.Substring(0, colon).Trim(); }
                 var arr = Regex.Match(name, @"^([\p{L}_][\p{L}\p{Nd}_]*)\[(\d{1,5})\]$");
                 var dyn = Regex.Match(name, @"^([\p{L}_][\p{L}\p{Nd}_]*)\[\]$");
-                if (dyn.Success) { ArrayDecl[dyn.Groups[1].Value] = 100; if (string.Equals(declared, "Integer", StringComparison.OrdinalIgnoreCase)) IntArray.Add(dyn.Groups[1].Value); if (kv.Length == 2 && kv[1].Trim().StartsWith("\"")) TextArray.Add(dyn.Groups[1].Value); continue; } // size known only at run time
-                if (arr.Success) { ArrayDecl[arr.Groups[1].Value] = int.Parse(arr.Groups[2].Value); if (kv.Length == 2 && kv[1].Trim().StartsWith("\"")) TextArray.Add(arr.Groups[1].Value); if (string.Equals(declared, "Integer", StringComparison.OrdinalIgnoreCase)) IntArray.Add(arr.Groups[1].Value); continue; }
+                if (dyn.Success) { ArrayDecl[dyn.Groups[1].Value] = 100; if (string.Equals(declared, "Integer", StringComparison.OrdinalIgnoreCase)) IntArray.Add(dyn.Groups[1].Value); if (string.Equals(declared, "Boolean", StringComparison.OrdinalIgnoreCase)) BoolArray.Add(dyn.Groups[1].Value); if (kv.Length == 2 && kv[1].Trim().StartsWith("\"")) TextArray.Add(dyn.Groups[1].Value); continue; } // size known only at run time
+                if (arr.Success) { ArrayDecl[arr.Groups[1].Value] = int.Parse(arr.Groups[2].Value); if (kv.Length == 2 && kv[1].Trim().StartsWith("\"")) TextArray.Add(arr.Groups[1].Value); if (string.Equals(declared, "Integer", StringComparison.OrdinalIgnoreCase)) IntArray.Add(arr.Groups[1].Value); if (string.Equals(declared, "Boolean", StringComparison.OrdinalIgnoreCase)) BoolArray.Add(arr.Groups[1].Value); continue; }
                 Engine.CheckName(name);
                 if (kv.Length == 1) { Declare(name, declared ?? "Real"); continue; }
                 string init = kv[1].Trim();
@@ -762,7 +762,7 @@ static class Formats {
         var body = w.Run(start);
         var all = new List<XElement>();
         foreach (var a in w.ArrayDecl)
-            all.Add(new XElement("declare", new XAttribute("name", a.Key), new XAttribute("type", w.TextArray.Contains(a.Key) ? "String" : w.IntArray.Contains(a.Key) ? "Integer" : "Real"), new XAttribute("array", "True"), new XAttribute("size", a.Value.ToString(CultureInfo.InvariantCulture))));
+            all.Add(new XElement("declare", new XAttribute("name", a.Key), new XAttribute("type", w.TextArray.Contains(a.Key) ? "String" : w.IntArray.Contains(a.Key) ? "Integer" : w.BoolArray.Contains(a.Key) ? "Boolean" : "Real"), new XAttribute("array", "True"), new XAttribute("size", a.Value.ToString(CultureInfo.InvariantCulture))));
         foreach (var name in w.VarOrder.Where(n => !w.ArrayDecl.ContainsKey(n)))
             all.Add(new XElement("declare", new XAttribute("name", name), new XAttribute("type", w.VarType[name]), new XAttribute("array", "False"), new XAttribute("size", "")));
         all.AddRange(initAssigns); all.AddRange(body);
@@ -832,6 +832,7 @@ static class Formats {
         readonly Dictionary<string, int> arrays = new Dictionary<string, int>();
         public readonly HashSet<string> textArrays = new HashSet<string>();
         public readonly HashSet<string> intArrays = new HashSet<string>();
+        public readonly HashSet<string> boolArrays = new HashSet<string>(); // fixed-size Boolean arrays keep their type on import
         public readonly Dictionary<string, string> dynArrays = new Dictionary<string, string>();
         public IEnumerable<KeyValuePair<string, int>> Arrays { get { return arrays; } }
         Dictionary<string, XElement> funcs = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
@@ -954,7 +955,7 @@ static class Formats {
                     string nm = part.Trim(); if (!Regex.IsMatch(nm, @"^[\p{L}_][\p{L}\p{Nd}_]*$")) continue;
                     if (fixedSize) arrays[nm] = size; else dynArrays[nm] = type; // size="n": created while running
                     if (string.Equals(type, "String", StringComparison.OrdinalIgnoreCase)) textArrays.Add(nm);
-                    if (string.Equals(type, "Integer", StringComparison.OrdinalIgnoreCase)) intArrays.Add(nm);
+                    if (string.Equals(type, "Integer", StringComparison.OrdinalIgnoreCase)) intArrays.Add(nm); if (string.Equals(type, "Boolean", StringComparison.OrdinalIgnoreCase)) boolArrays.Add(nm);
                 }
                 return;
             }
@@ -1098,7 +1099,7 @@ static class Formats {
             else init.Add(kv.Key);
         }
         foreach (var a in r.dynArrays) { string t = a.Value ?? ""; if (string.Equals(t, "Integer", StringComparison.OrdinalIgnoreCase) || string.Equals(t, "Boolean", StringComparison.OrdinalIgnoreCase)) init.Add(a.Key + "[]:" + char.ToUpperInvariant(t[0]) + t.Substring(1).ToLowerInvariant()); else if (string.Equals(t, "String", StringComparison.OrdinalIgnoreCase)) init.Add(a.Key + "[]=\"\""); }
-        foreach (var a in r.Arrays) init.Add(a.Key + "[" + a.Value + "]" + (r.intArrays.Contains(a.Key) ? ":Integer" : "") + (r.textArrays.Contains(a.Key) ? "=\"\"" : ""));
+        foreach (var a in r.Arrays) init.Add(a.Key + "[" + a.Value + "]" + (r.intArrays.Contains(a.Key) ? ":Integer" : r.boolArrays.Contains(a.Key) ? ":Boolean" : "") + (r.textArrays.Contains(a.Key) ? "=\"\"" : ""));
         start.Settings = string.Join(";", init);
         var block = r.Build(stmts, 0, 112);
         var end = c.Add(Shape.End, 0, block.First == null ? 112 : block.Bottom + 88, Style.Bilingual(Shape.End));

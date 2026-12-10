@@ -120,7 +120,7 @@ static class LessonExamples {
             string value=null;if(engine.Input){if(engine.Current.ActionId=="click")value="1";else if(inputs.Count>0)value=inputs.Dequeue();else throw new FormatException("Bir girdi daha gerekli: "+engine.Current.Label);}
             report.Add((engine.Steps+1)+". "+engine.Step(value));}
             string actual=engine.LatestOutput;return (actual==expected?"Geçti":"Çıktı farklı") + Environment.NewLine+"Beklenen: "+expected+Environment.NewLine+"Gerçek: "+actual+Environment.NewLine+Environment.NewLine+String.Join(Environment.NewLine,report);
-        }catch(FormatException ex){return "Hata: "+ex.Message+Environment.NewLine+String.Join(Environment.NewLine,report);}
+        }catch(Exception ex){return "Hata: "+ex.Message+Environment.NewLine+String.Join(Environment.NewLine,report);} // never close the app from the test dialog
     }
     public static void TestDialog(IWin32Window owner,Chart chart){
         using(var f=Dialog("Test senaryosu",460)){
