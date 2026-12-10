@@ -108,6 +108,27 @@ public class Chart {
         }
     }
 
+    // XML cannot hold control characters such as the line break Word puts on the clipboard (\v). Written as &#xB;
+    // they made a saved file impossible to open again, so every save cleans the text first: \v and \f become a
+    // new line, other invalid characters are dropped.
+    public static string CleanText(string s) {
+        if (string.IsNullOrEmpty(s)) return s;
+        System.Text.StringBuilder sb = null;
+        for (int i = 0; i < s.Length; i++) {
+            char c = s[i];
+            if (char.IsHighSurrogate(c) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1])) { if (sb != null) sb.Append(c).Append(s[i + 1]); i++; continue; }
+            bool bad = char.IsSurrogate(c) || c == '\uFFFE' || c == '\uFFFF' || (c < 0x20 && c != '\t' && c != '\n' && c != '\r');
+            if (bad && sb == null) sb = new System.Text.StringBuilder(s, 0, i, s.Length);
+            if (sb == null) continue;
+            if (c == '\v' || c == '\f') sb.Append('\n'); else if (!bad) sb.Append(c);
+        }
+        return sb == null ? s : sb.ToString();
+    }
+    public void Sanitize() {
+        foreach (var b in Boxes) { if (b == null) continue; b.Id = CleanText(b.Id); b.Label = CleanText(b.Label); b.Rule = CleanText(b.Rule); b.ActionId = CleanText(b.ActionId); b.Settings = CleanText(b.Settings); b.Picture = CleanText(b.Picture); }
+        foreach (var e in Edges) { if (e == null) continue; e.From = CleanText(e.From); e.To = CleanText(e.To); e.Label = CleanText(e.Label); }
+    }
+
     public Chart Copy() {
         Chart c = new Chart { OrthogonalArrows = OrthogonalArrows };
         foreach (var b in Boxes) c.Boxes.Add(b.Clone());
@@ -129,13 +150,14 @@ public class Chart {
     }
 
     static readonly XmlSerializer Ser = new XmlSerializer(typeof(Chart));
-    public byte[] ToBytes(){using(var s=new MemoryStream()){Ser.Serialize(s,this);return s.ToArray();}}
+    public byte[] ToBytes(){Sanitize();using(var s=new MemoryStream()){Ser.Serialize(s,this);return s.ToArray();}}
     public static Chart Open(string file){using(var stream=File.OpenRead(file))return Read(stream);}
     public static Chart Read(Stream stream) {
-        var opt = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 10000000 };
+        // CheckCharacters off: files saved before the fix may hold &#xB;; Sanitize cleans it after reading.
+        var opt = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 10000000, CheckCharacters = false };
         try {
             using (var reader = XmlReader.Create(stream, opt)) {
-                var d = (Chart)Ser.Deserialize(reader); d.Validate(); return d;
+                var d = (Chart)Ser.Deserialize(reader); if (d.Boxes != null && d.Edges != null) d.Sanitize(); d.Validate(); return d;
             }
         } catch (InvalidDataException) { throw; }
         catch (XmlException) { throw new InvalidDataException("Bu dosya bir akış şeması değil ya da bozuk.\nflowchartmakerots .akis dosyalarını açar."); }
@@ -150,7 +172,7 @@ public class Chart {
             if (File.Exists(file)) File.Replace(tmp, file, null); else File.Move(tmp, file);
         } finally { if (File.Exists(tmp)) File.Delete(tmp); }
     }
-    public void Save(string file) { Atomic(file, s => Ser.Serialize(s, this)); }
+    public void Save(string file) { Sanitize(); Atomic(file, s => Ser.Serialize(s, this)); }
 }
 
 static class Style {

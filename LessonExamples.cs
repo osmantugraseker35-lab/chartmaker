@@ -82,7 +82,7 @@ static class LessonExamples {
             case 11:if(!Engine.ReadNumber(value,out result))throw new FormatException("Metin bir sayıya dönüştürülemedi.");break;
             default:var list=a.Select(x=>Arithmetic.Value(x,numbers)).ToArray();Sort(list,type);output=String.Join("; ",list.Select(Engine.Number));break;
         }
-        if(output!=null){texts[key]=output;numbers.Remove(key);}else{numbers[key]=result;texts.Remove(key);output=Engine.Number(result);}
+        if(output!=null){texts[key]=output;numbers.Remove(key);}else{result=Engine.FitCurrent(key,result);numbers[key]=result;texts.Remove(key);output=Engine.Number(result);} // an Integer target keeps the whole part
         return key+" = "+output;
     }
     static double Finite(double value){if(Double.IsNaN(value)||Double.IsInfinity(value))throw new FormatException("Bu sayı için işlem tanımlı değil.");return (double)value;}
@@ -117,7 +117,7 @@ static class LessonExamples {
         var engine=new Engine(chart.Copy());var inputs=new Queue<string>(supplied.Length==0?new string[0]:supplied.Replace("\r","").Split('\n'));
         var report=new List<string>();
         try{while(!engine.Finished){
-            string value=null;if(engine.Input){if(engine.Current.ActionId=="click")value="1";else if(inputs.Count>0)value=inputs.Dequeue();else throw new FormatException("Bir girdi daha gerekli: "+engine.Current.Label);}
+            string value=null;if(engine.Input){if(engine.Current.ActionId=="click")value="1";else if(inputs.Count>0)value=inputs.Dequeue();else if(Engine.ReadsText(engine.Current))value="";else throw new FormatException("Bir girdi daha gerekli: "+engine.Current.Label);}
             report.Add((engine.Steps+1)+". "+engine.Step(value));}
             string actual=engine.LatestOutput;return (actual==expected?"Geçti":"Çıktı farklı") + Environment.NewLine+"Beklenen: "+expected+Environment.NewLine+"Gerçek: "+actual+Environment.NewLine+Environment.NewLine+String.Join(Environment.NewLine,report);
         }catch(Exception ex){return "Hata: "+ex.Message+Environment.NewLine+String.Join(Environment.NewLine,report);} // never close the app from the test dialog

@@ -92,6 +92,7 @@ static class Svg {
     }
 
     public static void Save(Chart doc, string file) {
+        doc.Sanitize();
         RectangleF r = doc.Bounds(); r.Inflate(40, 40);
         var sb = new StringBuilder();
         sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");

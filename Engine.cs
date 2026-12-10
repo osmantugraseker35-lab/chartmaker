@@ -49,7 +49,10 @@ class Arithmetic {
             case "floor":return Math.Floor(v);
             case "ceiling":case "ceil":return Math.Ceiling(v);
             case "round":return Math.Round(v,MidpointRounding.AwayFromZero);
-            case "sign":return v>0?1:(v<0?-1:0);
+            case "sign":case "sgn":return v>0?1:(v<0?-1:0);
+            case "arcsin":case "asin":if(v<-1||v>1)throw new FormatException("Arcsin için -1 ile 1 arasında sayı gerekir.");return Math.Asin(d);
+            case "arccos":case "acos":if(v<-1||v>1)throw new FormatException("Arccos için -1 ile 1 arasında sayı gerekir.");return Math.Acos(d);
+            case "arctan":case "atan":return Math.Atan(d);
             case "toreal":case "tofixed":return v;
             case "sin":return (double)Math.Sin(d);
             case "cos":return (double)Math.Cos(d);
@@ -60,6 +63,21 @@ class Arithmetic {
             case "random":if(v<1)throw new FormatException("random(n) için n en az 1 olmalı.");return Dice.Next((int)Math.Min(v,int.MaxValue));
             default:throw new FormatException("Tanımsız değişken: "+name);
         }
+    }
+    static bool IsConversion(string name){string n=name.ToLowerInvariant();return n=="tointeger"||n=="toint"||n=="toreal";}
+    // With a text argument ToInteger/ToReal read the number written in it (Flowgorithm); a number argument goes the usual way.
+    bool TextArgument(string fn,out double value){
+        value=0;int save=pos;fn=fn.ToLowerInvariant();
+        int a=pos,level=1;char qq='\0';while(pos<text.Length){char ch=text[pos];if((ch=='"'||ch=='\'')&&(qq=='\0'||qq==ch))qq=qq=='\0'?ch:'\0';else if(qq=='\0'){if(ch=='(')level++;else if(ch==')'&&--level==0)break;}pos++;}
+        string arg=text.Substring(a,Math.Max(0,pos-a)).Trim(),t=null;
+        if(arg.Length>=2 && (arg[0]=='"'||arg[0]=='\'') && arg[arg.Length-1]==arg[0])t=arg.Substring(1,arg.Length-2);
+        else if(Engine.IsTextCall(arg))t=Engine.Piece(arg,variables,strings);
+        else if(strings!=null && !strings.TryGetValue(arg,out t) && arg.IndexOf('[')>0 && !Engine.TextElement(arg,variables,strings,out t))t=null;
+        if(t==null){pos=save;return false;}
+        if(!Take(')'))throw new FormatException("Kapanış parantezi eksik.");
+        if(!Engine.ReadNumber(t,out value))throw new FormatException("\""+t+"\" bir sayıya çevrilemedi.");
+        if(fn!="toreal" && value!=Math.Truncate(value))throw new FormatException("ToInteger(): \""+t+"\" bir tam sayı değil.");
+        return true;
     }
     double Atom(){
         if(++depth>48)throw new FormatException("İfade çok derin.");Space();double value;
@@ -84,6 +102,12 @@ class Arithmetic {
                         if(!Take(')'))throw new FormatException("Kapanış parantezi eksik.");
                         if(code){if(t.Length==0)throw new FormatException("toCode() için boş metin olmaz.");value=t[0];}else value=t.Length;
                     }else if(String.Equals(name,"pi",StringComparison.OrdinalIgnoreCase)){if(!Take(')'))throw new FormatException("Kapanış parantezi eksik.");value=(double)Math.PI;}
+                    else if(String.Equals(name,"size",StringComparison.OrdinalIgnoreCase)){ // Flowgorithm Size(a): number of elements
+                        Space();int a=pos;while(pos<text.Length && (char.IsLetterOrDigit(text[pos])||text[pos]=='_'))pos++;
+                        string array=text.Substring(a,pos-a);if(!Take(')'))throw new FormatException("Size() bir dizi adı alır. Örnek: Size(liste)");
+                        value=Engine.ArraySize(array,variables,strings);
+                    }
+                    else if(IsConversion(name) && TextArgument(name,out value)){} // ToInteger("42"), ToReal(metin)
                     else{fnDepth++;double arg=Sum(),second=0;bool two=Take(',');if(two)second=Sum();fnDepth--;if(!Take(')'))throw new FormatException("Kapanış parantezi eksik.");
                         if(two){if(!String.Equals(name,"tofixed",StringComparison.OrdinalIgnoreCase)&&!String.Equals(name,"round",StringComparison.OrdinalIgnoreCase))throw new FormatException(name+"() tek değer alır.");
                             if(second<0||second>20||second!=Math.Truncate(second))throw new FormatException("Ondalık basamak sayısı 0 ile 20 arasında tam sayı olmalı.");value=RoundTo(arg,(int)second);}
@@ -121,13 +145,12 @@ class Arithmetic {
     static readonly Regex OldParity=new Regex(@"^(?<value>[\p{L}_][\p{L}\p{Nd}_]*|[-+]?\d+(?:[.,]\d+)?)\s*%\s*2\s*(?<op>==|=|!=|<>)\s*(?<remainder>[01])$");
     public static string UpdatedParity(string rule){
         var match=OldParity.Match(rule.Trim());
-        // only "% 2 == 0" / "% 2 != 0" mean even/odd for every whole number; "-3 % 2" is -1, so "x % 2 == 1"
-        // is false for negative odd numbers (as in Flowgorithm) and must be evaluated as written
+        // only "x % 2 == 0" is exactly ciftmi(x) for every number. "-3 % 2" is -1 and "1,5 % 2" is 1,5,
+        // so "% 2 == 1" and "% 2 != 0" are not tekmi() and must be evaluated as written (as in Flowgorithm).
         if(!match.Success || match.Groups["remainder"].Value!="0")return rule;
-        bool odd=false;
         var op=match.Groups["op"].Value;
-        if(op=="!="||op=="<>")odd=!odd;
-        return (odd?"tekmi(":"ciftmi(")+match.Groups["value"].Value+")";
+        if(op!="=="&&op!="=")return rule;
+        return "ciftmi("+match.Groups["value"].Value+")";
     }
     public static bool Compare(string condition,Dictionary<string,double> variables,Dictionary<string,string> strings=null){
         if(condition.Length>512)throw new FormatException("Koşul en fazla 512 karakter olabilir.");
@@ -144,6 +167,8 @@ class Arithmetic {
     // a ?? b, a && b, !a ... on the right of "=" gives 1 or 0 (Flowgorithm Boolean variables)
     public static bool IsBoolean(string expression){
         string e=expression.Trim();
+        for(string inner=Unwrap(e);inner!=e;inner=Unwrap(e))e=inner.Trim(); // x = (4 > 3)
+        e=Regex.Replace(e,"\"[^\"]*\"|'[^']*'","\"\""); // an '=' or '<' inside quoted text is not a comparison: len("a=b")
         return FindOperator(e,"&&")>=0||FindOperator(e,"||")>=0||FindOperator(e,"==")>=0||FindOperator(e,"!=")>=0||FindOperator(e,"<>")>=0||FindOperator(e,">=")>=0||FindOperator(e,"<=")>=0||FindOperator(e,">")>=0||FindOperator(e,"<")>=0||(e.StartsWith("!")&&!e.StartsWith("!="))||Regex.IsMatch(e,@"(?<![=!<>])=(?!=)");
     }
     static bool Condition(string test,Dictionary<string,double> vars,Dictionary<string,string> strings,int depth){
@@ -163,21 +188,26 @@ class Arithmetic {
             double value=Value(parity.Groups["value"].Value,vars,strings);
             // x % 2 == 0 / == 1 on a fraction is simply false, as in Flowgorithm
             bool isEven=String.Equals(parity.Groups["name"].Value,"ciftmi",StringComparison.OrdinalIgnoreCase);
-            return isEven?value%2==0:Math.Abs(value%2)==1;
+            double rest=value%2; // same tolerance as x % 2 == 0 written out, so sqrt(7)^2 - 7 counts as even both ways
+            return isEven?NumberCompare(rest,0)==0:NumberCompare(Math.Abs(rest),1)==0;
         }
         int at=-1;string comparison=null;foreach(var candidate in new[]{"==","!=","<>",">=","<=",">","<","="}){
             int n=FindOperator(test,candidate);if(n>=0 && (at<0||n<at)){at=n;comparison=candidate;}}
         if(at<0){
             // a bare true/false variable (Flowgorithm Boolean) or a number: zero is false
             double flag;if(Regex.IsMatch(test,@"^[\p{L}_][\p{L}\p{Nd}_]*$") && vars.TryGetValue(test,out flag))return flag!=0;
+            if(Regex.IsMatch(test,@"^[\p{L}_][\p{L}\p{Nd}_]*\s*\[.+\]$"))return Value(test,vars,strings)!=0; // a Boolean array element: durum[0]
             throw new FormatException("Koşul örneği: sayi % 2 == 0");
         }
         string left=test.Substring(0,at).Trim(),right=test.Substring(at+comparison.Length).Trim(),l,r;
         bool lt=TryText(left,vars,strings,out l),rt=TryText(right,vars,strings,out r);int cmp;
-        if(lt||rt){if(!lt||!rt)throw new FormatException("Metni bir metinle, sayıyı bir sayıyla karşılaştır.");cmp=String.CompareOrdinal(l,r);}
-        else{double a=Value(left,vars,strings),b=Value(right,vars,strings);cmp=(a==Math.Truncate(a)&&b==Math.Truncate(b))||Math.Abs(a-b)>1e-12*Math.Max(1,Math.Max(Math.Abs(a),Math.Abs(b)))?a.CompareTo(b):0;} // whole numbers exactly // 0.1+0.2 == 0.3
+        if(lt||rt){if(!lt||!rt)throw new FormatException("Metni bir metinle, sayıyı bir sayıyla karşılaştır.");cmp=String.CompareOrdinal(l,r); // == and != stay exact; < and > follow the Turkish alphabet (Ç after C, not after Z)
+            if(cmp!=0){int alpha=String.Compare(l,r,Engine.Turkish,CompareOptions.None);if(alpha!=0)cmp=alpha;}}
+        else{double a=Value(left,vars,strings),b=Value(right,vars,strings);cmp=NumberCompare(a,b);} // whole numbers exactly // 0.1+0.2 == 0.3
         switch(comparison){case ">=":return cmp>=0;case "<=":return cmp<=0;case ">":return cmp>0;case "<":return cmp<0;case "!=":case "<>":return cmp!=0;default:return cmp==0;}
     }
+    // whole numbers exactly; 0.1+0.2 == 0.3
+    static int NumberCompare(double a,double b){return (a==Math.Truncate(a)&&b==Math.Truncate(b))||Math.Abs(a-b)>1e-12*Math.Max(1,Math.Max(Math.Abs(a),Math.Abs(b)))?a.CompareTo(b):0;}
 }
 class Engine {
     static readonly Regex Assignment = new Regex(@"^\s*(?<name>[\p{L}_][\p{L}\p{Nd}_]*(?:\s*\[[^\]]+\])?)\s*(?<op><<=|>>=|&=|\|=|\^=|\+=|-=|\*=|/=|%=|=)\s*(?<expr>.+?)\s*$");
@@ -195,7 +225,10 @@ class Engine {
             var inc=Increment.Match(statement);string name,op,expression;
             if(inc.Success){name=inc.Groups["first"].Success?inc.Groups["first"].Value:inc.Groups["second"].Value;op=(inc.Groups["pre"].Success?inc.Groups["pre"].Value:inc.Groups["post"].Value)=="++"?"+=":"-=";expression="1";}
             else{var match=Assignment.Match(statement);if(!match.Success)throw new FormatException("İşlem anlaşılamadı: "+statement+". Örnek: sayi = 3 veya sayi += 5");name=match.Groups["name"].Value;op=match.Groups["op"].Value;expression=match.Groups["expr"].Value;}
+            if(op=="=" && expression.StartsWith("="))throw new FormatException("'"+statement+"' bir karşılaştırma. Değer vermek için tek = kullan. Örnek: "+EqualsHint(statement));
             name=Target(name,staged,stagedText);
+            if(stagedText.ContainsKey(name) && (inc.Success || (op!="=" && op!="+=")))
+                throw new FormatException(name+" bir metin değişkeni. "+(inc.Success?"++ ve --":op)+" yalnızca sayılarla çalışır.");
             string textResult;
             if(op=="=" && TextExpression(expression,staged,stagedText,out textResult)){
                 stagedText[name]=textResult;staged.Remove(name);if(!changed.Contains(name,StringComparer.OrdinalIgnoreCase))changed.Add(name);continue;
@@ -223,6 +256,20 @@ class Engine {
         }
         return String.Join(", ",changed.Select(name=>{string t;return stagedText.TryGetValue(name,out t)?name+" = \""+t+"\"":name+" = "+Number(staged[name]);}).ToArray());
     }
+    // Start shape settings: "a; b", "a=1, b=2", lines, and ad="Ali;Can" (a ';' or ',' inside quotes stays). A comma splits
+    // only when a new name follows it, so x = 3,5 keeps its decimal comma.
+    static readonly Regex NextSetting=new Regex(@"^\s*[\p{L}_][\p{L}\p{Nd}_]*\s*(\[[^\]]*\])?\s*(:\s*[\p{L}]+)?\s*(=|,|;|$)");
+    internal static List<string> SettingItems(string settings){
+        var list=new List<string>();var cur=new System.Text.StringBuilder();char quote='\0';string s=settings??"";
+        for(int i=0;i<s.Length;i++){char c=s[i];
+            if(c=='\n'||c=='\r'){quote='\0';Flush(list,cur);continue;}
+            if((c=='"'||c=='\'') && (quote=='\0'||quote==c))quote=quote=='\0'?c:'\0';
+            else if(quote=='\0' && (c==';' || (c==',' && NextSetting.IsMatch(s.Substring(i+1))))){Flush(list,cur);continue;}
+            cur.Append(c);
+        }
+        Flush(list,cur);return list;
+    }
+    static string EqualsHint(string statement){int i=statement.IndexOf("==",StringComparison.Ordinal);return i<0?statement:statement.Substring(0,i).TrimEnd()+" = "+statement.Substring(i+2).TrimStart();}
     // Splits a rule at ';' and line breaks, but not at a ';' inside quoted text: msg = "a;b".
     internal static List<string> Statements(string rule){
         var list=new List<string>();var cur=new System.Text.StringBuilder();char quote='\0';
@@ -249,11 +296,20 @@ class Engine {
         if(m.Success){string src=TextOf(m.Groups["s"].Value.Trim(),texts);if(src==null)throw new FormatException("Char() için metin gerekir: "+m.Groups["s"].Value);
             double at=Arithmetic.Value(m.Groups["i"].Value,numbers,texts);if(at<0||at>=src.Length||at!=Math.Truncate(at))throw new FormatException("Char(): konum metnin dışında ("+Number(at)+").");return src[(int)at].ToString();}
         m=ToCharCall.Match(p);if(m.Success){double code=Arithmetic.Value(m.Groups["v"].Value,numbers,texts);if(code<0||code>65535||code!=Math.Truncate(code))throw new FormatException("ToChar(): geçersiz karakter kodu.");return ((char)(int)code).ToString();}
+        m=ToFixedCall.Match(p);if(m.Success)return FixedText(Arithmetic.Value(m.Groups["v"].Value,numbers,texts),Arithmetic.Value(m.Groups["d"].Value,numbers,texts)); // ToFixed(2.5, 2) shows "2,50"
         string elementText=ElementText(p,numbers,texts);if(elementText!=null)return elementText;
         if(String.Equals(p,"true",StringComparison.OrdinalIgnoreCase)||String.Equals(p,"false",StringComparison.OrdinalIgnoreCase))return p.ToLowerInvariant();
         if(Arithmetic.IsBoolean(p))return Arithmetic.Compare(p,numbers,texts)?"true":"false";
         if(IsBooleanVar(p) && Regex.IsMatch(p,@"^[\p{L}_][\p{L}\p{Nd}_]*(\[.*\])?$"))return Arithmetic.Value(p,numbers,texts)!=0?"true":"false";
         return Number(Arithmetic.Value(p,numbers,texts));
+    }
+    // In output and joined text ToFixed(x, d) is text with exactly d decimals, as in Flowgorithm; on its own in a calculation it stays a rounded number.
+    static readonly Regex ToFixedCall=new Regex(@"^tofixed\s*\((?<v>.+),(?<d>[^,()]+)\)$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+    static string FixedText(double v,double digits){
+        if(digits<0||digits>20||digits!=Math.Truncate(digits))throw new FormatException("Ondalık basamak sayısı 0 ile 20 arasında tam sayı olmalı.");
+        int d=(int)digits;string format="F"+d;
+        if(Math.Abs(v)<7.9e27)return Math.Round((decimal)v,d,MidpointRounding.AwayFromZero).ToString(format,Turkish);
+        return v.ToString(format,Turkish);
     }
     static readonly Regex ToCharCall=new Regex(@"^tochar\s*\((?<v>.*)\)$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     internal static bool TextElement(string p,Dictionary<string,double> numbers,Dictionary<string,string> texts,out string text){text=ElementText(p,numbers,texts);return text!=null;}
@@ -266,10 +322,11 @@ class Engine {
     // Text on the right of "=": quoted pieces and text variables joined with & (Flowgorithm) or +.
     static bool TextExpression(string expression,Dictionary<string,double> numbers,Dictionary<string,string> texts,out string result){
         result=null;var parts=new List<string>();var current=new System.Text.StringBuilder();char quote='\0';bool any=false;int level=0;
+        bool ampersand=Regex.IsMatch(Regex.Replace(expression,"\"[^\"]*\"|'[^']*'",""),"&"); // an & inside quoted text ("A&B") does not count
         foreach(char c in expression){
             if((c=='"'||c=='\'') && (quote=='\0'||quote==c)){quote=quote=='\0'?c:'\0';current.Append(c);any=any||quote=='\0';continue;}
             if(quote=='\0'){if(c=='(')level++;else if(c==')')level--;}
-            if(quote=='\0' && level==0 && (c=='&'||(c=='+' && expression.IndexOf('&')<0))){parts.Add(current.ToString().Trim());current.Clear();continue;}
+            if(quote=='\0' && level==0 && (c=='&'||(c=='+' && !ampersand))){parts.Add(current.ToString().Trim());current.Clear();continue;}
             current.Append(c);
         }
         if(quote!='\0')return false;parts.Add(current.ToString().Trim());
@@ -307,10 +364,22 @@ class Engine {
         if(String.Equals(t,"Boolean",StringComparison.OrdinalIgnoreCase))return v!=0?1:0;
         return v;
     }
+    // Flowgorithm Size(a): a fixed array (a[5]) has its declared size; an array that grows while running counts up to its last element.
+    internal static double ArraySize(string name,Dictionary<string,double> numbers,Dictionary<string,string> texts){
+        CheckName(name);int size;if(sizes!=null && sizes.TryGetValue(name,out size))return size;
+        int last=-1;string prefix=name+"[";
+        foreach(string key in numbers.Keys.Concat(texts!=null?texts.Keys:Enumerable.Empty<string>())){
+            int at;if(key.Length>prefix.Length+1 && key.StartsWith(prefix,StringComparison.OrdinalIgnoreCase) && key.EndsWith("]") && int.TryParse(key.Substring(prefix.Length,key.Length-prefix.Length-1),NumberStyles.None,CultureInfo.InvariantCulture,out at))last=Math.Max(last,at);
+        }
+        if(last<0)throw new FormatException("Size("+name+"): "+name+" bir dizi değil ya da henüz elemanı yok.");
+        return last+1;
+    }
+    // A function result written into a declared Integer/Boolean keeps that type, as an assignment would.
+    internal static double FitCurrent(string name,double v){return Fit(name,v,current);}
     internal static bool IsBooleanVar(string name){string t;return current!=null && current.TryGetValue(BaseName(name.Trim()),out t) && String.Equals(t,"Boolean",StringComparison.OrdinalIgnoreCase);}
     public string Show(string name,double v){return IsBooleanVarIn(Types,name)?(v!=0?"true":"false"):Number(v);}
     static bool IsBooleanVarIn(Dictionary<string,string> types,string name){string t;return types.TryGetValue(BaseName(name),out t) && String.Equals(t,"Boolean",StringComparison.OrdinalIgnoreCase);}
-    static readonly CultureInfo Turkish=CultureInfo.GetCultureInfo("tr-TR");
+    internal static readonly CultureInfo Turkish=CultureInfo.GetCultureInfo("tr-TR");
     public static string Number(decimal value){return Number((double)value);}
     public static string Number(double value){
         if(double.IsNaN(value)||double.IsInfinity(value))return "∞";
@@ -393,6 +462,16 @@ class Engine {
     }
     internal static bool IsYes(string s){s=(s??"").Trim();return String.Equals(s,"Evet",StringComparison.OrdinalIgnoreCase)||String.Equals(s,"Yes",StringComparison.OrdinalIgnoreCase);}
     internal static bool IsNo(string s){s=(s??"").Trim();return String.Compare(s,"Hayır",true,Turkish)==0||String.Equals(s,"Hayir",StringComparison.OrdinalIgnoreCase)||String.Equals(s,"No",StringComparison.OrdinalIgnoreCase);}
+    // A decision needs a comparison, or true/false values joined with && or ||: "ok", "!ok", "a || b", "durum[0] && !b".
+    static readonly Regex Comparison=new Regex(@"(==|!=|>=|<=|>|<|=|true|false|doğru|yanlış|tekmi\s*\(|ciftmi\s*\()",RegexOptions.IgnoreCase);
+    static bool LooksLikeCondition(string rule){
+        if(Comparison.IsMatch(rule))return true;
+        foreach(string piece in Regex.Split(rule,@"&&|\|\|")){
+            string p=piece.Trim().TrimStart('!','(',' ','\t').TrimEnd(')',' ','\t');
+            if(!Regex.IsMatch(p,@"^[\p{L}_][\p{L}\p{Nd}_]*\s*(\[[^\]]+\])?$"))return false;
+        }
+        return true;
+    }
     static readonly Regex NumberOnly=new Regex(@"^[-+]?[0-9][0-9.,]*$");
     public static List<Issue> Problems(Chart model){
         var list=new List<Issue>();
@@ -415,10 +494,12 @@ class Engine {
                 if(exits.Count!=2)list.Add(new Issue(b,"Karardan tam iki ok çıkmalı. Biri Evet, diğeri Hayır."));
                 else if(!exits.Any(e=>IsYes(e.Label))||!exits.Any(e=>IsNo(e.Label)))list.Add(new Issue(b,"Okları 'Evet' ve 'Hayır' olarak etiketle."));
                 if(rule.Length==0 && !Regex.IsMatch(b.Label??"", @"[<>=!]|^(?:true|false|doğru|yanlış)$|(?:tekmi|ciftmi)\s*\("))list.Add(new Issue(b,"Karara çift tıklayıp bir koşul seç."));
-                if(rule.Length>0 && !Regex.IsMatch(rule,@"(==|!=|>=|<=|>|<|=|true|false|doğru|yanlış|tekmi\s*\(|ciftmi\s*\()|^\s*!?\s*[\p{L}_][\p{L}\p{Nd}_]*\s*$",RegexOptions.IgnoreCase))list.Add(new Issue(b,"Karar koşulunda karşılaştırma yok. Örnek: sayı % 2 == 0"));
+                if(rule.Length>0 && !LooksLikeCondition(rule))list.Add(new Issue(b,"Karar koşulunda karşılaştırma yok. Örnek: sayı % 2 == 0"));
             }else if(exits.Count>1)list.Add(new Issue(b,"Bu şekilden birden fazla ok çıkıyor. Dallanma için Karar ekle."));
             if((b.Kind==Shape.Process||b.Kind==Shape.Preparation) && rule.Length>0){
                 // sayi++ / --sayi are complete statements without '='
+                string compare=Statements(rule).FirstOrDefault(s=>s.IndexOf('=')>0 && s.IndexOf("==",StringComparison.Ordinal)==s.IndexOf('='));
+                if(compare!=null)list.Add(new Issue(b,"'"+compare+"' bir karşılaştırma. Değer vermek için tek = kullan. Örnek: "+EqualsHint(compare)));
                 string bad=Statements(rule).FirstOrDefault(s=>s.IndexOf('=')<1 && !Increment.IsMatch(s));
                 if(bad!=null)list.Add(new Issue(b,NumberOnly.IsMatch(bad)
                     ? "'"+bad+"' tek başına hesaplama değil. 'sonuç = "+bad+"' yaz. Sayı çalıştırıcıda girilecekse şekli Girdi/Çıktı yap."
@@ -537,27 +618,32 @@ class Engine {
         }
         return false;
     }
-    // "Sonuç = {sayi} * 2" becomes "Sonuç = 14": the label before '=' stays as
-    // typed, the rest is evaluated when it parses. Text that does not parse is
-    // left untouched, so plain sentences still print as written.
-    static string EvaluateTail(string tail,Dictionary<string,double> variables){
-        // only "7 * 2"-style arithmetic; text such as "divide" or " 7." stays as written
-        if(Regex.IsMatch(tail,@"\p{L}") || !Regex.IsMatch(tail.Trim().TrimStart('-','+'),@"[-+*/%^]"))return tail;
-        string pad=tail.Substring(0,tail.Length-tail.TrimStart().Length);
-        try{return pad+Number(Arithmetic.Value(tail,variables));}
-        catch(FormatException){return tail;}
-        catch(OverflowException){return tail;}
-    }
-    // Output text: only the part after the last '=' that holds number placeholders is calculated,
-    // so typed text such as "Tarih = 10-12-2026" or "Oran = 3/4" prints exactly as written.
-    string Render(string text){
-        int cut=-1,level=0;
+    // Output text "Sonuç = {sayi} * 2" prints "Sonuç = 14": the part after the last '=' is calculated when it is only
+    // number placeholders, numbers and operators; - and / count only with spaces around them. "Tarih = {g}/{a}/{y}",
+    // "Tel = {k}-{n}" and "Oran = 3/4" print as written. head is the text up to the calculation, expr the
+    // calculation with every {x} as (x). The .fprg writer uses the same rule, so Flowgorithm prints the same.
+    static readonly Regex Hole=new Regex(@"(?<!\\)\{([^{}]+)\}");
+    internal static bool SplitCalculation(string text,Func<string,bool> isText,out string head,out string expr){
+        head=expr=null;int cut=-1,level=0;
         for(int i=0;i<text.Length;i++){char c=text[i];if(c=='\\' && i+1<text.Length){i++;continue;}if(c=='{')level++;else if(c=='}'&&level>0)level--;else if(c=='=' && level==0)cut=i;}
-        if(cut<0)return Interpolate(text);
-        string head=text.Substring(0,cut+1),tail=text.Substring(cut+1);
-        var holes=Regex.Matches(tail,@"(?<!\\)\{([^{}]+)\}").Cast<Match>().ToList();
-        if(holes.Count==0 || holes.Any(m=>IsTextPiece(m.Groups[1].Value)))return Interpolate(text);
-        return Interpolate(head)+EvaluateTail(Interpolate(tail),Variables);
+        if(cut<0)return false;
+        string tail=text.Substring(cut+1);
+        var holes=Hole.Matches(tail).Cast<Match>().ToList();
+        if(holes.Count==0 || tail.IndexOf('\\')>=0 || holes.Any(m=>isText(m.Groups[1].Value.Trim())))return false;
+        string outside=Hole.Replace(tail,"0"); // no spaces added: "{g}/{a}" must stay "0/0"
+        if(Regex.IsMatch(outside,@"[^\d\s.,()+\-*/%^]") || !Regex.IsMatch(outside,@"[+*%^]|\s[-/]\s"))return false; // - and / only with spaces: {g}/{a} is a date, {k}-{n} a phone number
+        string pad=tail.Substring(0,tail.Length-tail.TrimStart().Length);
+        head=text.Substring(0,cut+1)+pad;expr=Hole.Replace(tail,m=>"("+m.Groups[1].Value.Trim()+")").Trim();
+        return true;
+    }
+    string Render(string text){
+        string head,expr;
+        if(!SplitCalculation(text,p=>IsTextPiece(p)||IsBooleanVarIn(Types,p),out head,out expr))return Interpolate(text);
+        double value;
+        try{value=Arithmetic.Value(expr,Variables,TextValues);}
+        catch(FormatException){return Interpolate(text);} // " = {x} * 2." and other text stay as written
+        catch(OverflowException){return Interpolate(text);}
+        return Interpolate(head)+Number(value);
     }
     // A placeholder whose value is text ("ad", "isimler[0]", "Ali", ToString(x)) is never calculated.
     bool IsTextPiece(string p){
@@ -604,9 +690,7 @@ class Engine {
             if(exits.Count>1)throw new FormatException("Bu şekilden birden fazla ok çıkıyor. Dallanma için karar şekli ekle.");
             next=exits.FirstOrDefault();
             if(node.Kind==Shape.Start && !String.IsNullOrWhiteSpace(node.Settings)){
-                string settings=node.Settings;
-                if(settings.IndexOf('=')<0 && settings.IndexOf(';')<0 && settings.IndexOf('\n')<0)settings=settings.Replace(',',';');
-                foreach(string item in settings.Split(new[]{';','\n'},StringSplitOptions.RemoveEmptyEntries)){
+                foreach(string item in SettingItems(node.Settings)){
                     var kv=item.Split(new[]{'='},2);string name=kv[0].Trim(),type=null;
                     int colon=name.IndexOf(':');if(colon>0){type=name.Substring(colon+1).Trim();name=name.Substring(0,colon).Trim();} // "n:Integer", "ok:Boolean" (from Flowgorithm)
                     var arr=Regex.Match(name,@"^([\p{L}_][\p{L}\p{Nd}_]*)\[(\d{1,5})\]$");
@@ -617,9 +701,9 @@ class Engine {
                         bool textArray=kv.Length==2 && kv[1].Trim().StartsWith("\"");
                         for(int k=0;k<size;k++){string key=arr.Groups[1].Value+"["+k+"]";if(textArray)TextValues[key]="";else Variables[key]=0;}continue;}
                     CheckName(name);
-                    if(kv.Length==1){Variables[name]=0;continue;}
-                    string initial=kv[1].Trim();if(initial.Length>=2 && (initial[0]=='"'||initial[0]=='\'') && initial[initial.Length-1]==initial[0])TextValues[name]=initial.Substring(1,initial.Length-2);
-                    else Variables[name]=Arithmetic.Value(initial,Variables);
+                    if(kv.Length==1){if(String.Equals(type,"String",StringComparison.OrdinalIgnoreCase)){TextValues[name]="";Variables.Remove(name);}else{Variables[name]=0;TextValues.Remove(name);}continue;} // ad:String starts as empty text
+                    string initial=kv[1].Trim();if(initial.Length>=2 && (initial[0]=='"'||initial[0]=='\'') && initial[initial.Length-1]==initial[0]){TextValues[name]=initial.Substring(1,initial.Length-2);Variables.Remove(name);}
+                    else{Variables[name]=Fit(name,Arithmetic.Value(initial,Variables,TextValues),Types);TextValues.Remove(name);} // x:Integer=5/2 keeps 2, as an assignment would
                 }
             }
             if(node.Kind==Shape.Function){log+=" → "+LessonExamples.Function(node,Variables,TextValues);}

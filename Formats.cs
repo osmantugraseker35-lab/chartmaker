@@ -35,24 +35,11 @@ static class Formats {
         }
     }
     // Characters XML cannot hold (e.g. \u0001 inside a JSON string) would make the next .akis/.svg save fail.
-    static string Strip(string s) {
-        if (string.IsNullOrEmpty(s)) return s;
-        var sb = new StringBuilder(s.Length);
-        for (int i = 0; i < s.Length; i++) {
-            char c = s[i];
-            if (char.IsHighSurrogate(c) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1])) { sb.Append(c).Append(s[++i]); continue; }
-            if (char.IsSurrogate(c) || c == '\uFFFE' || c == '\uFFFF' || (c < 0x20 && c != '\t' && c != '\n' && c != '\r')) continue;
-            sb.Append(c);
-        }
-        return sb.ToString();
-    }
-    static void Clean(Chart c) {
-        foreach (var b in c.Boxes) { b.Id = Strip(b.Id); b.Label = Strip(b.Label); b.Rule = Strip(b.Rule); b.ActionId = Strip(b.ActionId); b.Settings = Strip(b.Settings); b.Picture = Strip(b.Picture); }
-        foreach (var e in c.Edges) { e.From = Strip(e.From); e.To = Strip(e.To); e.Label = Strip(e.Label); }
-    }
+    static void Clean(Chart c) { c.Sanitize(); }
 
     // ext: ".json", ".drawio" or ".fprg".
     public static void Save(Chart chart, string file) {
+        chart.Sanitize();
         string ext = Path.GetExtension(file).ToLowerInvariant();
         if (ext == ".json") Chart.Atomic(file, s => WriteJson(chart, s));
         else if (ext == ".drawio") Chart.Atomic(file, s => WriteDrawio(chart, s));
@@ -131,9 +118,29 @@ static class Formats {
                 if (string.Equals(p.Name, n, StringComparison.OrdinalIgnoreCase)) return p.Value;
         return null;
     }
+    // System.Text.Json will not decode a lone surrogate (\ud800, written by some JavaScript tools); read the text
+    // by hand then, and Sanitize drops the half character, instead of failing the whole file.
+    static string JText(JsonElement v) {
+        try { return v.GetString(); }
+        catch (InvalidOperationException) {
+            string raw = v.GetRawText(); var sb = new StringBuilder();
+            for (int i = 1; i < raw.Length - 1; i++) {
+                char c = raw[i];
+                if (c != '\\' || i + 1 >= raw.Length - 1) { sb.Append(c); continue; }
+                char n = raw[++i]; int code;
+                switch (n) {
+                    case 'b': sb.Append('\b'); break; case 'f': sb.Append('\f'); break; case 'n': sb.Append('\n'); break;
+                    case 'r': sb.Append('\r'); break; case 't': sb.Append('\t'); break;
+                    case 'u': if (i + 4 < raw.Length && int.TryParse(raw.Substring(i + 1, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out code)) { sb.Append((char)code); i += 4; } break;
+                    default: sb.Append(n); break;
+                }
+            }
+            return sb.ToString();
+        }
+    }
     static string JStr(JsonElement o, string d, params string[] names) {
         var v = Prop(o, names); if (v == null) return d;
-        if (v.Value.ValueKind == JsonValueKind.String) return v.Value.GetString() ?? d;
+        if (v.Value.ValueKind == JsonValueKind.String) return JText(v.Value) ?? d;
         if (v.Value.ValueKind == JsonValueKind.Number) return v.Value.GetRawText();
         return d;
     }
@@ -141,7 +148,7 @@ static class Formats {
         var v = Prop(o, names); if (v == null) return d;
         double r;
         if (v.Value.ValueKind == JsonValueKind.Number && v.Value.TryGetDouble(out r) && !double.IsNaN(r) && !double.IsInfinity(r)) return r;
-        if (v.Value.ValueKind == JsonValueKind.String && double.TryParse(v.Value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out r)) return r;
+        if (v.Value.ValueKind == JsonValueKind.String && double.TryParse(JText(v.Value), NumberStyles.Float, CultureInfo.InvariantCulture, out r)) return r;
         return d;
     }
     static bool JBool(JsonElement o, bool d, params string[] names) {
@@ -155,7 +162,7 @@ static class Formats {
         JsonDocument doc;
         try { doc = JsonDocument.Parse(s, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip, MaxDepth = 64 }); }
         catch (JsonException) { throw Bad("Bu dosya geçerli bir JSON dosyası değil ya da bozuk."); }
-        using (doc) {
+        using (doc) try {
             var root = doc.RootElement;
             var boxes = Prop(root, "boxes", "nodes", "shapes");
             var edges = Prop(root, "edges", "links", "connections", "arrows");
@@ -171,15 +178,16 @@ static class Formats {
                 int number;
                 if (int.TryParse(kind, NumberStyles.Integer, CultureInfo.InvariantCulture, out number)) { if (!Enum.IsDefined(typeof(Shape), number)) throw Bad("Bilinmeyen şekil türü: " + kind); k = (Shape)number; }
                 else if (!Enum.TryParse(kind, true, out k) || !Enum.IsDefined(typeof(Shape), k)) { if (!KindAlias(kind, out k)) throw Bad("Bilinmeyen şekil türü: " + kind); }
+                bool outputAlias = string.Equals(kind.Trim(), "output", StringComparison.OrdinalIgnoreCase); // "output" is an Input/Output shape that shows its text
                 b.Kind = k;
                 b.X = (float)JNum(item, 0, "x"); b.Y = (float)JNum(item, 0, "y");
-                if (item.ValueKind == JsonValueKind.Object && (item.TryGetProperty("x", out _) || item.TryGetProperty("y", out _))) placed = true;
+                if (Prop(item, "x") != null || Prop(item, "y") != null) placed = true; // same names, any case, as the values read above
                 b.W = (float)JNum(item, 0, "w", "width"); b.H = (float)JNum(item, 0, "h", "height");
                 b.Label = JStr(item, "", "label", "text", "name"); b.Rule = JStr(item, "", "rule");
                 double delay = JNum(item, 1, "delaySeconds", "delay");
                 if (delay < 0 || delay > 86400) throw Bad("Bekleme süresi 0–86400 saniye arasında olmalı.");
                 b.DelaySeconds = (decimal)delay;
-                b.DataOutput = JBool(item, false, "dataOutput"); b.ActionId = JStr(item, "", "actionId");
+                b.DataOutput = JBool(item, outputAlias, "dataOutput"); b.ActionId = JStr(item, "", "actionId");
                 b.Settings = JStr(item, "", "settings"); b.Picture = JStr(item, "", "picture");
                 b.Breakpoint = JBool(item, false, "breakpoint"); b.WhiteFill = JBool(item, false, "whiteFill");
                 b.Fill = (int)JNum(item, -1, "fill"); b.Stroke = (int)JNum(item, -1, "stroke");
@@ -189,15 +197,17 @@ static class Formats {
             if (edges != null && edges.Value.ValueKind == JsonValueKind.Array)
                 foreach (var item in edges.Value.EnumerateArray()) {
                     var e = new Edge { From = JStr(item, null, "from", "source"), To = JStr(item, null, "to", "target"), Label = JStr(item, "", "label", "text") };
-                    e.Label = BranchLabel(e.Label);
                     e.Ortho = JBool(item, false, "ortho"); e.Stroke = (int)JNum(item, -1, "stroke");
                     e.Width = (float)JNum(item, 0, "width"); e.Dashed = JBool(item, false, "dashed");
                     c.Edges.Add(e);
                 }
+            // yes/no, true/false ... become Evet/Hayır only on arrows that leave a decision or loop; other arrows keep their text
+            var branchIds = new HashSet<string>(c.Boxes.Where(x => Engine.IsBranch(x.Kind)).Select(x => x.Id));
+            foreach (var e in c.Edges) if (e.From != null && branchIds.Contains(e.From)) e.Label = BranchLabel(e.Label);
             // flowchart JSON written by other tools has no coordinates: lay it out instead of stacking every shape at 0,0
             if (!placed && c.Boxes.Count > 1) { Arrange.Auto(c); c.OrthogonalArrows = true; }
             return c;
-        }
+        } catch (InvalidOperationException) { throw Bad("Bu JSON dosyasında okunamayan bir ad var (yarım Unicode karakteri)."); }
     }
 
     // Names other flowchart tools use for shapes (Mermaid, flowchart.js, plain JSON editors).
@@ -406,6 +416,7 @@ static class Formats {
             decimal delay; if (c.Attr("akisDelay") != null && decimal.TryParse(c.Attr("akisDelay"), NumberStyles.Number, CultureInfo.InvariantCulture, out delay) && delay >= 0 && delay <= 86400) b.DelaySeconds = delay;
             int fill = ColorArgb(st, "fillColor"), stroke = ColorArgb(st, "strokeColor");
             if (fill != -1 && fill != Style.Fill[(int)kind].ToArgb()) b.Fill = fill;
+            string fillText; if (st.TryGetValue("fillColor", out fillText) && string.Equals((fillText ?? "").Trim(), "#FFFFFF", StringComparison.OrdinalIgnoreCase)) { b.Fill = -1; b.WhiteFill = true; } // white is ARGB -1, the same as "no colour", so it needs the flag
             if (stroke != -1 && stroke != Style.Line[(int)kind].ToArgb()) b.Stroke = stroke;
             string fs; float size; if (st.TryGetValue("fontSize", out fs) && float.TryParse(fs, NumberStyles.Float, CultureInfo.InvariantCulture, out size) && size > 0 && size <= 96) b.FontSize = size;
             made[c.Id] = b; chart.Boxes.Add(b);
@@ -449,26 +460,108 @@ static class Formats {
                     else if (ch == ',' && lv == 0 && i > 0 && i + 1 < src.Length && char.IsDigit(src[i - 1]) && char.IsDigit(src[i + 1])) { sb0.Append('.'); continue; } }
                 sb0.Append(ch); }
             s = sb0.ToString(); }
-        return s.Trim();
+        return RewriteCalls(s.Trim());
+    }
+    // Functions Flowgorithm does not have are written with the ones it has, so the file gives the same result there.
+    static string RewriteCalls(string s) {
+        var sb = new StringBuilder(); char q = '\0'; int i = 0;
+        while (i < s.Length) {
+            char ch = s[i];
+            if ((ch == '"' || ch == '\'') && (q == '\0' || q == ch)) { q = q == '\0' ? ch : '\0'; sb.Append(ch); i++; continue; }
+            if (q != '\0' || !(char.IsLetter(ch) || ch == '_') || (i > 0 && (char.IsLetterOrDigit(s[i - 1]) || s[i - 1] == '_'))) { sb.Append(ch); i++; continue; }
+            int j = i; while (j < s.Length && (char.IsLetterOrDigit(s[j]) || s[j] == '_')) j++;
+            string id = s.Substring(i, j - i); int k = j; while (k < s.Length && s[k] == ' ') k++;
+            if (k >= s.Length || s[k] != '(') { sb.Append(id); i = j; continue; }
+            int d = 0, m = k; char q2 = '\0';
+            for (; m < s.Length; m++) { char c2 = s[m]; if ((c2 == '"' || c2 == '\'') && (q2 == '\0' || q2 == c2)) q2 = q2 == '\0' ? c2 : '\0'; if (q2 != '\0') continue; if (c2 == '(') d++; else if (c2 == ')' && --d == 0) break; }
+            if (m >= s.Length) { sb.Append(s.Substring(i)); break; }
+            var args = TopArgs(s.Substring(k + 1, m - k - 1)).Select(RewriteCalls).ToList();
+            sb.Append(MapCall(id, args) ?? id + "(" + string.Join(", ", args) + ")");
+            i = m + 1;
+        }
+        return sb.ToString();
+    }
+    static List<string> TopArgs(string a) {
+        var list = new List<string>(); int d = 0; char q = '\0'; var cur = new StringBuilder();
+        foreach (char ch in a) {
+            if ((ch == '"' || ch == '\'') && (q == '\0' || q == ch)) q = q == '\0' ? ch : '\0';
+            if (q == '\0') { if (ch == '(' || ch == '[') d++; else if (ch == ')' || ch == ']') d--; else if (ch == ',' && d == 0) { list.Add(cur.ToString().Trim()); cur.Clear(); continue; } }
+            cur.Append(ch);
+        }
+        if (cur.ToString().Trim().Length > 0 || list.Count > 0) list.Add(cur.ToString().Trim());
+        return list;
+    }
+    // floor(x) with Int and Sgn only: Int cuts toward zero, so a negative fraction needs one less.
+    // Sgn(x - Int(x)) is -1 exactly then, and Int(-1.5) = -1 while Int(-0.5) = Int(0.5) = 0.
+    static string FlowFloor(string x) { return "(Int(" + x + ") + Int(Sgn(" + x + " - Int(" + x + ")) - 0.5))"; }
+    static readonly Dictionary<string, string> FlowNames = new[] { "Abs", "Arcsin", "Arccos", "Arctan", "Cos", "Int", "Ln", "Log", "Log10", "Sgn", "Sin", "Sqrt", "Tan", "Len", "Char", "ToChar", "ToCode", "ToFixed", "ToInteger", "ToReal", "ToString", "Random", "Size" }
+        .ToDictionary(n => n, StringComparer.OrdinalIgnoreCase);
+    static string MapCall(string id, List<string> args) {
+        string a = args.Count > 0 ? "(" + args[0] + ")" : "";
+        switch (id.ToLowerInvariant()) {
+            case "sign": if (args.Count == 1) return "Sgn" + a; break;
+            case "karekok": if (args.Count == 1) return "Sqrt" + a; break;
+            case "asin": if (args.Count == 1) return "Arcsin" + a; break;
+            case "acos": if (args.Count == 1) return "Arccos" + a; break;
+            case "atan": if (args.Count == 1) return "Arctan" + a; break;
+            case "toint": if (args.Count == 1) return "Int" + a; break;
+            case "length": if (args.Count == 1) return "Len(" + args[0] + ")"; break;
+            case "floor": if (args.Count == 1) return FlowFloor(a); break;
+            case "ceiling": case "ceil": if (args.Count == 1) return "(-" + FlowFloor("(-" + a + ")") + ")"; break;
+            case "exp": if (args.Count == 1) return "(2.718281828459045 ^ " + a + ")"; break;
+            case "round": // away from zero, as the runner rounds
+                if (args.Count == 1) return "(Sgn" + a + " * Int(Abs" + a + " + 0.5))";
+                if (args.Count == 2) return "(Sgn" + a + " * Int(Abs" + a + " * 10 ^ (" + args[1] + ") + 0.5) / 10 ^ (" + args[1] + "))";
+                break;
+            case "tekmi": if (args.Count == 1) return "(Abs(" + a + " % 2) == 1)";  break;
+            case "ciftmi": if (args.Count == 1) return "(" + a + " % 2 == 0)"; break;
+        }
+        string flow; // Flowgorithm's own spelling of the functions both have
+        if (FlowNames.TryGetValue(id, out flow)) return flow + "(" + string.Join(", ", args) + ")";
+        return null;
+    }
+    // Applies f to the text outside quoted strings only, so "a=b" or "true" inside quotes is never changed.
+    static string OutsideQuotes(string s, Func<string, string> f) {
+        var parts = Regex.Split(s ?? "", "(\"[^\"]*\"|'[^']*')");
+        for (int i = 0; i < parts.Length; i += 2) parts[i] = f(parts[i]);
+        return string.Concat(parts);
     }
     static string ToFlowCond(string rule) {
         string s = Arithmetic.UpdatedParity((rule ?? "").Trim());
-        s = Regex.Replace(s, @"\b(ciftmi|tekmi)\s*\(([^()]*)\)", m => "(" + m.Groups[2].Value.Trim() + (string.Equals(m.Groups[1].Value, "ciftmi", StringComparison.OrdinalIgnoreCase) ? " % 2 == 0)" : " % 2 != 0)"), RegexOptions.IgnoreCase);
-        s = Regex.Replace(s, @"(?<![=!<>])=(?!=)", "==");
-        s = s.Replace("<>", "!=");
-        s = Regex.Replace(s, @"\bdoğru\b", "True"); s = Regex.Replace(s, @"\byanlış\b", "False");
-        s = Regex.Replace(s, @"\btrue\b", "True", RegexOptions.IgnoreCase); s = Regex.Replace(s, @"\bfalse\b", "False", RegexOptions.IgnoreCase);
+        s = OutsideQuotes(s, p => {
+            p = Regex.Replace(p, @"(?<![=!<>])=(?!=)", "==");
+            p = p.Replace("<>", "!=");
+            p = Regex.Replace(p, @"\bdoğru\b", "True"); p = Regex.Replace(p, @"\byanlış\b", "False");
+            p = Regex.Replace(p, @"\btrue\b", "True", RegexOptions.IgnoreCase); return Regex.Replace(p, @"\bfalse\b", "False", RegexOptions.IgnoreCase);
+        });
         return ToFlowExpr(s);
     }
-    static string FlowOutput(string text) {
+    // A Flowgorithm string: it cannot hold a double quote or a line break, so those become ToChar(34) and ToChar(10).
+    static string FlowString(string s) {
+        s = (s ?? "").Replace("\r", "");
+        var parts = new List<string>(); var cur = new StringBuilder();
+        foreach (char c in s) {
+            if (c == '"' || c == '\n') { if (cur.Length > 0) { parts.Add("\"" + cur + "\""); cur.Clear(); } parts.Add(c == '"' ? "ToChar(34)" : "ToChar(10)"); }
+            else cur.Append(c);
+        }
+        if (cur.Length > 0 || parts.Count == 0) parts.Add("\"" + cur + "\"");
+        return string.Join(" & ", parts);
+    }
+    // isText: given for output shapes, whose "Sonuç = {x} * 2" the runner calculates (Engine.SplitCalculation);
+    // null for messages, which the runner only fills in.
+    static string FlowOutput(string text, Func<string, bool> isText) {
+        text = text ?? ""; string head, calc = null, expr;
+        if (isText != null && Engine.SplitCalculation(text, isText, out head, out expr)) { text = head; calc = expr; }
         var parts = new List<string>(); int pos = 0;
-        text = (text ?? "").Replace("\\{", "\uE000").Replace("\\}", "\uE001");
+        text = text.Replace("\\{", "\uE000").Replace("\\}", "\uE001");
+        Func<string, string> lit = t => FlowString(t.Replace("\uE000", "{").Replace("\uE001", "}"));
         foreach (Match m in Regex.Matches(text, @"\{([^{}]+)\}")) {
-            if (m.Index > pos) parts.Add("\"" + text.Substring(pos, m.Index - pos).Replace("\"", "'").Replace("\r", "").Replace("\n", "\" & ToChar(10) & \"") + "\"");
+            if (m.Index > pos) parts.Add(lit(text.Substring(pos, m.Index - pos)));
             parts.Add(ToFlowExpr(m.Groups[1].Value)); pos = m.Index + m.Length;
         }
-        if (text != null && pos < text.Length) parts.Add("\"" + text.Substring(pos).Replace("\"", "'").Replace("\r", "").Replace("\n", "\" & ToChar(10) & \"") + "\"");
-        return parts.Count == 0 ? "\"\"" : string.Join(" & ", parts).Replace("\uE000", "{").Replace("\uE001", "}");
+        if (pos < text.Length) parts.Add(lit(text.Substring(pos)));
+        if (calc != null) parts.Add("(" + ToFlowExpr(calc) + ")");
+        return parts.Count == 0 ? "\"\"" : string.Join(" & ", parts);
     }
 
     class FlowWriter {
@@ -485,8 +578,26 @@ static class Formats {
             chart = c;
             foreach (var b in c.Boxes) { boxes[b.Id] = b; outs[b.Id] = new List<Edge>(); }
             foreach (var e in c.Edges) if (outs.ContainsKey(e.From) && boxes.ContainsKey(e.To)) outs[e.From].Add(e);
+            foreach (var b in c.Boxes) foreach (Match m in Regex.Matches((b.Rule ?? "") + " " + (b.Settings ?? "") + " " + (b.Label ?? ""), @"[\p{L}_][\p{L}\p{Nd}_]*")) used.Add(m.Value);
+        }
+        // Every name the chart uses: helper variables (fn1_i, ...) get a prefix none of them starts with.
+        readonly HashSet<string> used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string FreshPrefix(string stem) { for (int n = 1; ; n++) { string p = stem + n + "_"; if (!used.Any(u => u.StartsWith(p, StringComparison.OrdinalIgnoreCase))) { used.Add(p); return p; } } }
+        // A placeholder the runner shows as text (or true/false), so it is never part of a calculation.
+        bool IsTextPiece(string p) {
+            p = p.Trim(); string t;
+            if (p.Length >= 2 && (p[0] == '"' || p[0] == '\'') && p[p.Length - 1] == p[0]) return true;
+            if (Engine.IsTextCall(p)) return true;
+            if (VarType.TryGetValue(p, out t) && (t == "String" || t == "Boolean")) return true;
+            int br = p.IndexOf('['); if (br > 0) { string n = p.Substring(0, br).Trim(); return TextArray.Contains(n) || BoolArray.Contains(n); }
+            return false;
         }
         public readonly Dictionary<string, int> ArrayDecl = new Dictionary<string, int>();
+        // FixedArray: size known when writing (a[5] in Start, a list in a Function shape). InlineArray: declared where the chart
+        // makes it (a[(n) - 1] = 0). Size() of any other array would give the 100 placeholder, so it is refused.
+        public readonly HashSet<string> FixedArray = new HashSet<string>(), InlineArray = new HashSet<string>();
+        static readonly Regex SizedDecl = new Regex(@"^\s*(?<name>[\p{L}_][\p{L}\p{Nd}_]*)\s*\[\s*\((?<size>.+)\)\s*-\s*1\s*\]\s*=\s*(?<value>0|""""|False)\s*$");
+        public string ArrayType(string a) { return TextArray.Contains(a) ? "String" : IntArray.Contains(a) ? "Integer" : BoolArray.Contains(a) ? "Boolean" : "Real"; }
         public readonly HashSet<string> TextArray = new HashSet<string>();
         public readonly HashSet<string> IntArray = new HashSet<string>(); public readonly HashSet<string> BoolArray = new HashSet<string>();
         void Declare(string name, string type) {
@@ -605,8 +716,8 @@ static class Formats {
             string rule = (b.Rule ?? "").Trim();
             // the actions below work on any shape, Start and End included, exactly as the runner does
             if (b.ActionId == "customRule") { foreach (var raw in Engine.Statements(rule)) Assignments(raw, list); return; }
-            if (b.ActionId == "message") { list.Add(new XElement("output", new XAttribute("expression", FlowOutput(b.Label)), new XAttribute("newline", "True"))); return; }
-            if (b.ActionId == "customMessage") { list.Add(new XElement("output", new XAttribute("expression", FlowOutput(b.Rule)), new XAttribute("newline", "True"))); return; }
+            if (b.ActionId == "message") { list.Add(new XElement("output", new XAttribute("expression", FlowString(b.Label)), new XAttribute("newline", "True"))); return; }
+            if (b.ActionId == "customMessage") { list.Add(new XElement("output", new XAttribute("expression", FlowOutput(b.Rule, null)), new XAttribute("newline", "True"))); return; }
             if (b.ActionId == "log") { list.Add(Comment(b.Label)); return; }
             if (b.ActionId == "customLog") { list.Add(Comment(b.Rule)); return; }
             if (b.ActionId == "zero") { Declare("sayi", "Real"); list.Add(Assignment("sayi", "0")); return; }
@@ -614,7 +725,7 @@ static class Formats {
             if (b.ActionId == "read") { Declare("sayi", "Real"); Declare("kayit", "Real"); list.Add(Assignment("sayi", "kayit")); return; }
             switch (b.Kind) {
                 case Shape.Data: case Shape.ManualInput:
-                    if (b.DataOutput) { list.Add(new XElement("output", new XAttribute("expression", FlowOutput(rule.Length == 0 ? b.Label : rule)), new XAttribute("newline", "True"))); return; }
+                    if (b.DataOutput) { list.Add(new XElement("output", new XAttribute("expression", FlowOutput(rule.Length == 0 ? (string.IsNullOrEmpty(b.Rule) ? b.Label : b.Rule) : rule, IsTextPiece)), new XAttribute("newline", "True"))); return; }
                     string name = rule.Length == 0 ? "sayi" : rule; if (name.IndexOf('[') < 0) Engine.CheckName(name);
                     Declare(name, b.ActionId == "text" ? "String" : b.ActionId == "integer" ? "Integer" : "Real");
                     list.Add(new XElement("input", new XAttribute("variable", name))); return;
@@ -624,7 +735,7 @@ static class Formats {
                     Declare(w, b.ActionId == "text" ? "String" : "Real");
                     list.Add(new XElement("input", new XAttribute("variable", w))); return; }
                 case Shape.Display:
-                    list.Add(new XElement("output", new XAttribute("expression", FlowOutput(rule.Length == 0 ? b.Label : rule)), new XAttribute("newline", "True"))); return;
+                    list.Add(new XElement("output", new XAttribute("expression", FlowOutput(rule.Length == 0 ? (string.IsNullOrEmpty(b.Rule) ? b.Label : b.Rule) : rule, IsTextPiece)), new XAttribute("newline", "True"))); return;
                 case Shape.Process: case Shape.Preparation: case Shape.Subprocess: case Shape.ManualWork:
                     if (rule.Length == 0) { if (!string.IsNullOrWhiteSpace(b.Label)) list.Add(Comment(b.Label)); return; }
                     foreach (var raw in Engine.Statements(rule)) Assignments(raw, list);
@@ -640,13 +751,12 @@ static class Formats {
         static List<XElement> L(params XElement[] items) { return items.ToList(); }
 
         // Function shape (LessonExamples.Function) written out as plain Flowgorithm steps with the same result.
-        int fnCount;
         void FunctionStatement(Box b, List<XElement> list) {
             int type; string key = string.IsNullOrWhiteSpace(b.Rule) ? "sonuc" : b.Rule.Trim(); Engine.CheckName(key);
             if (!int.TryParse(b.ActionId, out type)) throw Unsupported("\"" + Engine.Name(b) + "\" fonksiyonunda işlem seçilmemiş.");
             var a = (b.Settings ?? "").Split(';').Select(x => x.Trim()).ToList();
             Func<int, string> arg = i => { if (i >= a.Count || a[i].Length == 0) throw Unsupported("\"" + Engine.Name(b) + "\" fonksiyonunun girdileri eksik."); return ToFlowExpr(a[i]); };
-            string p = "fn" + (++fnCount) + "_";
+            string p = FreshPrefix("fn");
             switch (type) {
                 case 0: Declare(key, "Real"); list.Add(Assignment(key, "(" + arg(0) + ") ^ (" + arg(1) + ")")); return;
                 case 1: Declare(key, "Real"); list.Add(Assignment(key, "Sqrt(" + arg(0) + ")")); return;
@@ -661,7 +771,7 @@ static class Formats {
             }
         }
         string FillArray(List<string> a, int from, Func<int, string> arg, string arr, List<XElement> list) {
-            int n = a.Count - from; ArrayDecl[arr] = Math.Max(1, n);
+            int n = a.Count - from; ArrayDecl[arr] = Math.Max(1, n); FixedArray.Add(arr);
             for (int k = 0; k < n; k++) list.Add(Assignment(arr + "[" + k + "]", arg(from + k)));
             return n.ToString(CultureInfo.InvariantCulture);
         }
@@ -676,9 +786,13 @@ static class Formats {
                 list.Add(Loop("while", i + " >= 0", L(If(arr + "[" + i + "] == " + hedef, L(Assignment(key, i))), Assignment(i, i + " - 1"))));
                 return;
             }
-            string lo = p + "alt", hi = p + "ust"; Declare(lo, "Integer"); Declare(hi, "Integer");
+            // the runner stops with an error on an unsorted list; Flowgorithm cannot stop, so it prints the same message and keeps -1
+            string sorted = p + "sirali", lo = p + "alt", hi = p + "ust"; Declare(sorted, "Boolean"); Declare(lo, "Integer"); Declare(hi, "Integer");
+            list.Add(Assignment(sorted, "True")); list.Add(Assignment(i, "1"));
+            list.Add(Loop("while", i + " < " + n, L(If(arr + "[" + i + " - 1] > " + arr + "[" + i + "]", L(Assignment(sorted, "False"))), Assignment(i, i + " + 1"))));
+            list.Add(If("!" + sorted, L(new XElement("output", new XAttribute("expression", FlowString("İkili arama için liste küçükten büyüğe sıralanmalı.")), new XAttribute("newline", "True")))));
             list.Add(Assignment(lo, "0")); list.Add(Assignment(hi, n + " - 1"));
-            list.Add(Loop("while", lo + " <= " + hi + " && " + key + " == -1", L(
+            list.Add(Loop("while", sorted + " && " + lo + " <= " + hi + " && " + key + " == -1", L(
                 Assignment(i, "Int((" + lo + " + " + hi + ") / 2)"),
                 If(arr + "[" + i + "] == " + hedef, L(Assignment(key, i)),
                    L(If(arr + "[" + i + "] < " + hedef, L(Assignment(lo, i + " + 1")), L(Assignment(hi, i + " - 1"))))))));
@@ -712,6 +826,11 @@ static class Formats {
         }
         void Assignments(string statement, List<XElement> list) {
             if (statement.Length == 0) return;
+            var sized = SizedDecl.Match(statement); // a[(n) - 1] = 0 is how an imported "declare a[n]" reads: write the declaration back there
+            if (sized.Success && !FixedArray.Contains(sized.Groups["name"].Value)) {
+                string an = sized.Groups["name"].Value; if (sized.Groups["value"].Value == "\"\"") TextArray.Add(an);
+                if (InlineArray.Add(an)) { if (!ArrayDecl.ContainsKey(an)) ArrayDecl[an] = 100; list.Add(new XElement("declare", new XAttribute("name", an), new XAttribute("type", ArrayType(an)), new XAttribute("array", "True"), new XAttribute("size", ToFlowExpr(sized.Groups["size"].Value)))); }
+            }
             var inc = Incr.Match(statement); string name, op, expr;
             if (inc.Success) {
                 name = inc.Groups["first"].Success ? inc.Groups["first"].Value : inc.Groups["second"].Value;
@@ -723,32 +842,41 @@ static class Formats {
             }
             // a quoted piece or a text call makes the variable a String; otherwise Flowgorithm rejects the file
             Declare(name, Regex.IsMatch(expr, "[\"']|\\b(?:tostring|char|tochar)\\s*\\(", RegexOptions.IgnoreCase) || (VarType.ContainsKey(expr.Trim()) && VarType[expr.Trim()] == "String") ? "String" : "Real");
+            bool text = VarType.ContainsKey(name) ? VarType[name] == "String" : name.IndexOf('[') > 0 && TextArray.Contains(name.Substring(0, name.IndexOf('[')).Trim());
+            if (text && (inc.Success || (op != "=" && op != "+="))) throw Unsupported(name + " bir metin değişkeni. " + (inc.Success ? "++ ve --" : op) + " yalnızca sayılarla çalışır."); // as the runner says
+            if (text && op == "+=") { list.Add(Assignment(name, name + " & " + ToFlowExpr(expr))); return; } // text += joins
             expr = ToFlowExpr(expr);
             switch (op) {
                 case "=": list.Add(Assignment(name, expr)); return;
                 case "+=": case "-=": case "*=": case "/=": case "%=":
                     list.Add(Assignment(name, name + " " + op.Substring(0, 1) + " (" + expr + ")")); return;
-                default: list.Add(Comment(statement)); return;
+                case "<<=": list.Add(Assignment(name, name + " * 2 ^ (" + expr + ")")); return; // x << n is x times 2 to the n
+                default: throw Unsupported("Flowgorithm'de bit işlemi yok (" + op + "): " + statement); // silently dropping it would change the result
             }
+        }
+        void FillStart(string arr, int size, string value, List<XElement> assigns) {
+            if (size <= 0) return;
+            string i = FreshPrefix("bas") + "i"; Declare(i, "Integer");
+            assigns.Add(Assignment(i, "0"));
+            assigns.Add(Loop("while", i + " < " + size.ToString(CultureInfo.InvariantCulture), L(Assignment(arr + "[" + i + "]", value), Assignment(i, i + " + 1"))));
         }
         // Start shape "Settings" initial values.
         public void StartSettings(Box start, List<XElement> declares, List<XElement> assigns) {
             if (start.Kind != Shape.Start || string.IsNullOrWhiteSpace(start.Settings)) return;
-            string settings = start.Settings;
-            if (settings.IndexOf('=') < 0 && settings.IndexOf(';') < 0 && settings.IndexOf('\n') < 0) settings = settings.Replace(',', ';');
-            foreach (var item in settings.Split(new[] { ';', '\n' }, StringSplitOptions.RemoveEmptyEntries)) {
+            foreach (var item in Engine.SettingItems(start.Settings)) { // the runner's own split: ad="Ali;Can" and a=1, b=2 read the same
                 var kv = item.Split(new[] { '=' }, 2); string name = kv[0].Trim(), declared = null;
                 int colon = name.IndexOf(':'); if (colon > 0) { declared = name.Substring(colon + 1).Trim(); name = name.Substring(0, colon).Trim(); }
                 var arr = Regex.Match(name, @"^([\p{L}_][\p{L}\p{Nd}_]*)\[(\d{1,5})\]$");
                 var dyn = Regex.Match(name, @"^([\p{L}_][\p{L}\p{Nd}_]*)\[\]$");
                 if (dyn.Success) { ArrayDecl[dyn.Groups[1].Value] = 100; if (string.Equals(declared, "Integer", StringComparison.OrdinalIgnoreCase)) IntArray.Add(dyn.Groups[1].Value); if (string.Equals(declared, "Boolean", StringComparison.OrdinalIgnoreCase)) BoolArray.Add(dyn.Groups[1].Value); if (kv.Length == 2 && kv[1].Trim().StartsWith("\"")) TextArray.Add(dyn.Groups[1].Value); continue; } // size known only at run time
-                if (arr.Success) { ArrayDecl[arr.Groups[1].Value] = int.Parse(arr.Groups[2].Value); if (kv.Length == 2 && kv[1].Trim().StartsWith("\"")) TextArray.Add(arr.Groups[1].Value); if (string.Equals(declared, "Integer", StringComparison.OrdinalIgnoreCase)) IntArray.Add(arr.Groups[1].Value); if (string.Equals(declared, "Boolean", StringComparison.OrdinalIgnoreCase)) BoolArray.Add(arr.Groups[1].Value); continue; }
+                if (arr.Success) { ArrayDecl[arr.Groups[1].Value] = int.Parse(arr.Groups[2].Value); FixedArray.Add(arr.Groups[1].Value); if (kv.Length == 2 && kv[1].Trim().StartsWith("\"")) TextArray.Add(arr.Groups[1].Value); if (string.Equals(declared, "Integer", StringComparison.OrdinalIgnoreCase)) IntArray.Add(arr.Groups[1].Value); if (string.Equals(declared, "Boolean", StringComparison.OrdinalIgnoreCase)) BoolArray.Add(arr.Groups[1].Value); 
+                    FillStart(arr.Groups[1].Value, int.Parse(arr.Groups[2].Value), TextArray.Contains(arr.Groups[1].Value) ? "\"\"" : BoolArray.Contains(arr.Groups[1].Value) ? "False" : "0", assigns); continue; } // the runner starts every element at 0 or ""
                 Engine.CheckName(name);
-                if (kv.Length == 1) { Declare(name, declared ?? "Real"); continue; }
+                if (kv.Length == 1) { Declare(name, declared ?? "Real"); assigns.Add(Assignment(name, string.Equals(declared, "String", StringComparison.OrdinalIgnoreCase) ? "\"\"" : string.Equals(declared, "Boolean", StringComparison.OrdinalIgnoreCase) ? "False" : "0")); continue; } // the runner starts it at 0
                 string init = kv[1].Trim();
                 bool text = init.Length >= 2 && (init[0] == '"' || init[0] == '\'') && init[init.Length - 1] == init[0];
                 Declare(name, text ? "String" : declared ?? "Real");
-                assigns.Add(Assignment(name, text ? "\"" + init.Substring(1, init.Length - 2).Replace("\"", "'") + "\"" : ToFlowExpr(init)));
+                assigns.Add(Assignment(name, text ? FlowString(init.Substring(1, init.Length - 2)) : ToFlowExpr(init)));
             }
         }
     }
@@ -760,9 +888,16 @@ static class Formats {
         var initDeclares = new List<XElement>(); var initAssigns = new List<XElement>();
         w.StartSettings(start, initDeclares, initAssigns);
         var body = w.Run(start);
+        // Size(a) is only right when the file gives a its real size
+        foreach (var at in body.Concat(initAssigns).SelectMany(x => x.DescendantsAndSelf()).SelectMany(x => x.Attributes()))
+            foreach (Match m in Regex.Matches(at.Value, @"\bSize\s*\(\s*([\p{L}_][\p{L}\p{Nd}_]*)\s*\)", RegexOptions.IgnoreCase)) {
+                string a = m.Groups[1].Value;
+                if (!w.FixedArray.Contains(a) && !w.InlineArray.Contains(a))
+                    throw new InvalidDataException("Flowgorithm'e aktarılamadı: Size(" + a + "): " + a + " dizisinin boyutu belli değil. Başlangıç ayarlarında boyutunu ver, örneğin " + a + "[10].");
+            }
         var all = new List<XElement>();
-        foreach (var a in w.ArrayDecl)
-            all.Add(new XElement("declare", new XAttribute("name", a.Key), new XAttribute("type", w.TextArray.Contains(a.Key) ? "String" : w.IntArray.Contains(a.Key) ? "Integer" : w.BoolArray.Contains(a.Key) ? "Boolean" : "Real"), new XAttribute("array", "True"), new XAttribute("size", a.Value.ToString(CultureInfo.InvariantCulture))));
+        foreach (var a in w.ArrayDecl.Where(x => !w.InlineArray.Contains(x.Key))) // inline ones are declared where the chart makes them
+            all.Add(new XElement("declare", new XAttribute("name", a.Key), new XAttribute("type", w.ArrayType(a.Key)), new XAttribute("array", "True"), new XAttribute("size", a.Value.ToString(CultureInfo.InvariantCulture))));
         foreach (var name in w.VarOrder.Where(n => !w.ArrayDecl.ContainsKey(n)))
             all.Add(new XElement("declare", new XAttribute("name", name), new XAttribute("type", w.VarType[name]), new XAttribute("array", "False"), new XAttribute("size", "")));
         all.AddRange(initAssigns); all.AddRange(body);
@@ -836,7 +971,10 @@ static class Formats {
         public readonly Dictionary<string, string> dynArrays = new Dictionary<string, string>();
         public IEnumerable<KeyValuePair<string, int>> Arrays { get { return arrays; } }
         Dictionary<string, XElement> funcs = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
-        int resultCount, forCount;
+        // every name in the file: helper variables (for_end_1, ret_2, PlusOne_3_v) are numbered past the ones the program already uses
+        readonly HashSet<string> used = new HashSet<string>(StringComparer.OrdinalIgnoreCase); int fresh;
+        public void NoteNames(XDocument doc) { foreach (var at in doc.Descendants().SelectMany(x => x.Attributes())) foreach (Match m in Regex.Matches(at.Value, @"[\p{L}_][\p{L}\p{Nd}_]*")) used.Add(m.Value); }
+        string Fresh(string stem, bool prefix = false) { for (;;) { string n = stem + (++fresh) + (prefix ? "_" : ""); if (prefix ? !used.Any(u => u.StartsWith(n, StringComparison.OrdinalIgnoreCase)) : !used.Contains(n)) { used.Add(n); return n; } } }
         public void SetFunctions(IEnumerable<XElement> all) {
             foreach (var f in all) { string n = (string)f.Attribute("name") ?? ""; if (!string.Equals(n, "Main", StringComparison.OrdinalIgnoreCase) && Regex.IsMatch(n, @"^[\p{L}_][\p{L}\p{Nd}_]*$")) funcs[n] = f; }
         }
@@ -908,11 +1046,12 @@ static class Formats {
         string Inline(XElement f, List<string> args, List<XElement> pre, int depth) {
             if (depth > 6) throw Bad("Flowgorithm işlevleri çok iç içe ya da kendini çağırıyor (özyineleme desteklenmiyor).");
             string fname = (string)f.Attribute("name"), retVar = ((string)f.Attribute("variable") ?? "").Trim();
-            string prefix = fname + "_" + (++resultCount) + "_";
+            string prefix = Fresh(fname + "_", true);
             var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var parms = f.Element("parameters") == null ? new List<XElement>() : f.Element("parameters").Elements("parameter").ToList();
             for (int i = 0; i < parms.Count; i++) {
                 string pn = (string)parms[i].Attribute("name") ?? ""; string arg = i < args.Count ? args[i] : "0";
+                if (funcs.Count > 0) arg = Hoist(arg, pre, depth, false); // PlusOne(PlusOne(2)): the inner call runs first
                 if (string.Equals((string)parms[i].Attribute("array"), "True", StringComparison.OrdinalIgnoreCase)) { map[pn] = arg; continue; }
                 map[pn] = prefix + pn; Declare(new XElement("declare", new XAttribute("name", prefix + pn), new XAttribute("type", (string)parms[i].Attribute("type") ?? "Real")));
                 pre.Add(new XElement("assign", new XAttribute("variable", prefix + pn), new XAttribute("expression", arg)));
@@ -933,7 +1072,7 @@ static class Formats {
             var expanded = Expand(body.Where(b => b.Name.LocalName != "declare"), depth);
             pre.AddRange(expanded);
             if (retVar.Length == 0) return null;
-            string rv = "ret_" + (++resultCount);
+            string rv = Fresh("ret_");
             Declare(new XElement("declare", new XAttribute("name", rv), new XAttribute("type", (string)f.Attribute("type") ?? "Real")));
             pre.Add(new XElement("assign", new XAttribute("variable", rv), new XAttribute("expression", map[retVar])));
             return rv;
@@ -997,7 +1136,7 @@ static class Formats {
             string name = e.Name.LocalName.ToLowerInvariant();
             switch (name) {
                 case "declare": {
-                    Declare(e); return null; }
+                    Declare(e); return SizedArray(e, cx, y); }
                 case "assign": {
                     string v = (string)e.Attribute("variable") ?? "", ex = FromFlowExpr((string)e.Attribute("expression"));
                     string text = v + " = " + ex; return One(Add(Shape.Process, cx, y, text, text)); }
@@ -1018,6 +1157,22 @@ static class Formats {
                 case "for": return ForBlock(e, cx, y);
                 default: return One(Add(Shape.Note, cx, y, "Desteklenmeyen adım: " + e.Name.LocalName, ""));
             }
+        }
+
+        // An array whose size is an expression (size="n") is made here, where the program declares it: writing its last
+        // element creates it in the runner, so Size(a) gives n.
+        Blk SizedArray(XElement e, float cx, float y) {
+            if (!string.Equals((string)e.Attribute("array"), "True", StringComparison.OrdinalIgnoreCase)) return null;
+            string size = ((string)e.Attribute("size") ?? "").Trim(); int fixedSize;
+            if (size.Length == 0 || int.TryParse(size, out fixedSize)) return null;
+            string type = ((string)e.Attribute("type") ?? "").Trim(); var rules = new List<string>();
+            foreach (var part in (((string)e.Attribute("name")) ?? (string)e.Attribute("variables") ?? "").Split(',')) {
+                string nm = part.Trim(); if (!Regex.IsMatch(nm, @"^[\p{L}_][\p{L}\p{Nd}_]*$")) continue;
+                rules.Add(nm + "[(" + FromFlowExpr(size) + ") - 1] = " + (string.Equals(type, "String", StringComparison.OrdinalIgnoreCase) ? "\"\"" : "0"));
+            }
+            if (rules.Count == 0) return null;
+            string rule = string.Join("; ", rules);
+            return One(Add(Shape.Process, cx, y, rule, rule));
         }
 
         Blk IfBlock(XElement e, float cx, float y) {
@@ -1066,8 +1221,8 @@ static class Formats {
             // Flowgorithm reads the end and step once, when the loop starts; a changing variable there must not change the loop.
             var pre = new List<XElement>();
             double num;
-            if (!double.TryParse(end.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out num)) { string ev = "for_end_" + (++forCount); pre.Add(assign(ev, end)); end = ev; }
-            if (!double.TryParse(step.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out num)) { string sv = "for_step_" + (++forCount); pre.Add(assign(sv, step)); step = sv; }
+            if (!double.TryParse(end.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out num)) { string ev = Fresh("for_end_"); pre.Add(assign(ev, end)); end = ev; }
+            if (!double.TryParse(step.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out num)) { string sv = Fresh("for_step_"); pre.Add(assign(sv, step)); step = sv; }
             var body = new List<XElement>(LoopKids(e)); body.Add(assign(v, v + (dec ? " - " : " + ") + "(" + step + ")"));
             var loop = Loop("while", v + (dec ? " >= " : " <= ") + "(" + end + ")", body);
             pre.Add(assign(v, start)); pre.Add(loop);
@@ -1085,6 +1240,7 @@ static class Formats {
         if (main == null && oldMain != null) main = new XElement("function", new XAttribute("name", "Main"), new XElement("body", oldMain.Elements()));
         if (main == null) throw Bad("Flowgorithm dosyasında fonksiyon bulunamadı.");
         var r = new FlowReader();
+        r.NoteNames(doc);
         r.SetFunctions(functions);
         var stmts = r.Expand(main.Element("body") == null ? new XElement[0] : main.Element("body").Elements(), 0).ToArray();
         // declarations first so input types are known when the steps are built

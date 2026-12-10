@@ -575,7 +575,8 @@ class Editor:Form {
     bool Editing {get{var c=ActiveControl;return c is NumericUpDown || c is TextBoxBase;}}
 
     protected override bool ProcessCmdKey(ref Message msg,Keys key){
-        if(Editing && (key==Keys.Left||key==Keys.Right||key==Keys.Up||key==Keys.Down||key==Keys.Delete||key==(Keys.Control|Keys.C)||key==(Keys.Control|Keys.V)||key==(Keys.Control|Keys.A)))
+        Keys arrow=key&~Keys.Shift; // Shift+arrow selects text while a text box has the focus
+        if(Editing && (arrow==Keys.Left||arrow==Keys.Right||arrow==Keys.Up||arrow==Keys.Down||key==Keys.Delete||key==(Keys.Control|Keys.C)||key==(Keys.Control|Keys.V)||key==(Keys.Control|Keys.A)))
             return base.ProcessCmdKey(ref msg,key);
         switch(key){
             case Keys.F5:RunChart(true,false);return true;
@@ -597,10 +598,15 @@ class Editor:Form {
             case Keys.Escape:board.LinkMode(false);board.ClearSel();return true;
             case Keys.Delete:board.Remove();return true;
             case Keys.F2:EditLabel();return true;
-            case Keys.Left:board.Nudge((ModifierKeys&Keys.Shift)==Keys.Shift?-10:-1,0);return true;
-            case Keys.Right:board.Nudge((ModifierKeys&Keys.Shift)==Keys.Shift?10:1,0);return true;
-            case Keys.Up:board.Nudge(0,(ModifierKeys&Keys.Shift)==Keys.Shift?-10:-1);return true;
-            case Keys.Down:board.Nudge(0,(ModifierKeys&Keys.Shift)==Keys.Shift?10:1);return true;
+            // key holds the modifiers too, so Shift+arrow (10 units) needs its own cases
+            case Keys.Left:board.Nudge(-1,0);return true;
+            case Keys.Right:board.Nudge(1,0);return true;
+            case Keys.Up:board.Nudge(0,-1);return true;
+            case Keys.Down:board.Nudge(0,1);return true;
+            case Keys.Shift|Keys.Left:board.Nudge(-10,0);return true;
+            case Keys.Shift|Keys.Right:board.Nudge(10,0);return true;
+            case Keys.Shift|Keys.Up:board.Nudge(0,-10);return true;
+            case Keys.Shift|Keys.Down:board.Nudge(0,10);return true;
         }
         return base.ProcessCmdKey(ref msg,key);
     }
