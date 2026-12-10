@@ -67,7 +67,7 @@ class Runner:Form {
         catch(Exception ex){Fail(ex);}
     }
     void Toggle(){if(failed || engine==null || engine.Finished)return;if(IsDelay){bool resume=!elapsed.IsRunning;elapsed.Stop();waiting=false;automatic=resume;}else automatic=!automatic;RefreshPanel();}
-    void Submit(){double n;if(!Engine.ReadsText(engine.Current) && (!Engine.ReadNumber(input.Text,out n) || (engine.Current.ActionId=="integer" && Math.Truncate(n)!=n))){status.Text=engine.Current.ActionId=="integer"?"Geçerli bir tam sayı gir.":"Geçerli bir sayı gir.";input.SelectAll();input.Focus();return;}Advance(input.Text);}
+    void Submit(){double n;bool flag;if(engine.ReadsBoolean){if(!Engine.ReadBoolean(input.Text,out flag)){status.Text="true ya da false gir.";input.SelectAll();input.Focus();return;}Advance(input.Text);return;}if(!Engine.ReadsText(engine.Current) && (!Engine.ReadNumber(input.Text,out n) || (engine.Current.ActionId=="integer" && Math.Truncate(n)!=n))){status.Text=engine.Current.ActionId=="integer"?"Geçerli bir tam sayı gir.":"Geçerli bir sayı gir.";input.SelectAll();input.Focus();return;}Advance(input.Text);}
     void Advance(string value){
         if(failed || engine==null || engine.Finished)return;
         if(engine.Input && value==null){RefreshPanel();return;}

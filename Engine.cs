@@ -307,6 +307,9 @@ class Engine {
         bool connected=model.Edges.Count>0;
         return model.Boxes.Where(b=>b.Kind!=Shape.Note && !model.Edges.Any(e=>e.To==b.Id) && !(connected && !model.Edges.Any(e=>e.From==b.Id))).ToList();
     }
+    // The input goes into a Boolean variable (Flowgorithm): only true or false is accepted.
+    public bool ReadsBoolean {get{if(!Input||ReadsText(Current))return false;string r=(Current.Rule??"").Trim();return r.Length>0 && IsBooleanVarIn(Types,r);}}
+    public static bool ReadBoolean(string s,out bool value){s=(s??"").Trim();value=String.Equals(s,"true",StringComparison.OrdinalIgnoreCase)||s=="doğru"||s=="Doğru";return value||String.Equals(s,"false",StringComparison.OrdinalIgnoreCase)||s=="yanlış"||s=="Yanlış";}
     public bool Input {get{return Current.Kind==Shape.Window || Current.Kind==Shape.ManualInput || (Current.Kind==Shape.Data && !Current.DataOutput);}}
     public static bool IsBranch(Shape k){return k==Shape.Decision || k==Shape.Loop;}
     public static bool HasRule(Shape k){return k==Shape.Subprocess||k==Shape.ManualWork||IsBranch(k)||k==Shape.Process||k==Shape.Preparation||k==Shape.Data||k==Shape.ManualInput||k==Shape.Display;}
@@ -551,6 +554,7 @@ class Engine {
             }
             if(node.Kind==Shape.Function){log+=" → "+LessonExamples.Function(node,Variables,TextValues);}
             else if(Input && ReadsText(node)){string name=Target(rule.Length==0?"metin":rule,Variables,TextValues);TextValues[name]=input??"";Variables.Remove(name);log+=" → "+name+" = "+TextValues[name];}
+            else if(ReadsBoolean){bool flag;if(!ReadBoolean(input,out flag))throw new FormatException("true ya da false gir.");string name=Target(rule,Variables,TextValues);Variables[name]=flag?1:0;TextValues.Remove(name);log+=" → "+name+" = "+(flag?"true":"false");}
             else if(Input){double number;if(!ReadNumber(input,out number))throw new FormatException("Geçerli bir sayı gir.");
                 if(node.ActionId=="integer" && Math.Truncate(number)!=number)throw new FormatException("Geçerli bir tam sayı gir.");
                 string name=Target(rule.Length==0?"sayi":rule,Variables,TextValues);number=Fit(name,number,Types);Variables[name]=number;TextValues.Remove(name);log+=" → "+name+" = "+Number(number);}
