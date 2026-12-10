@@ -112,18 +112,6 @@ static class LessonExamples {
         int i=l,j=mid;for(int k=l;k<r;k++)tmp[k]=(j>=r || (i<mid&&a[i]<=a[j]))?a[i++]:a[j++];
         Array.Copy(tmp,l,a,l,r-l);
     }
-    public static Chart ListExample(int index){
-        var d=new Chart();var s=d.Add(Shape.Start,0,0);var f=d.Add(Shape.Function,0,108,Functions[index]);f.ActionId=index.ToString();f.Settings=Arguments[index];f.Rule="sonuc";
-        var o=d.Add(Shape.Display,0,216,"Sonucu göster");o.Rule=(index<=7?"Konum (0'dan başlar): ":"Sıralı liste: ")+"{sonuc}";var e=d.Add(Shape.End,0,324);d.Link(s,f,"");d.Link(f,o,"");d.Link(o,e,"");return d;
-    }
-    public static Chart Factorial(){
-        var d=new Chart();var s=d.Add(Shape.Start,0,0);s.Settings="sonuc=1";var i=d.Add(Shape.Data,0,105,"Bir tam sayı gir");i.Rule="n";i.ActionId="integer";
-        var valid=d.Add(Shape.Decision,0,220,"Sayı 0–20 arasında mı?");valid.Rule="n >= 0 && n <= 20";
-        var loop=d.Add(Shape.Loop,0,348,"n > 1");loop.Rule="n > 1";var p=d.Add(Shape.Process,248,348,"Sonucu n ile çarp");p.Rule="sonuc = sonuc * n";
-        var dec=d.Add(Shape.Process,252,462,"n değerini azalt");dec.Rule="n = n - 1";var o=d.Add(Shape.Display,0,488,"Faktöriyeli yaz");o.Rule="Faktöriyel: {sonuc}";
-        var bad=d.Add(Shape.Display,-235,348,"Aralık dışında");bad.Rule="0 ile 20 arasında bir tam sayı gir.";var e=d.Add(Shape.End,0,620);
-        d.Link(s,i,"");d.Link(i,valid,"");d.Link(valid,loop,"Evet");d.Link(valid,bad,"Hayır");d.Link(bad,e,"");d.Link(loop,p,"Evet");d.Link(p,dec,"");d.Link(dec,loop,"");d.Link(loop,o,"Hayır");d.Link(o,e,"");return d;
-    }
     public static string Test(Chart chart,string supplied,string expected){
         var issues=Engine.Problems(chart).Where(i=>!i.Warning).ToList();if(issues.Count>0)return "Şemayı kontrol et: "+issues[0].Text;
         var engine=new Engine(chart.Copy());var inputs=new Queue<string>(supplied.Length==0?new string[0]:supplied.Replace("\r","").Split('\n'));

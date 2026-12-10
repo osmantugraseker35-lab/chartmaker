@@ -76,31 +76,7 @@ public class Chart {
         return r;
     }
 
-    public static Chart Example() { return Template(0); }
-
-    public static Chart Template(int which) {
-        if (which == 4) return Addition();
-        if (which == 5) return LessonExamples.Factorial();
-        if (which >= 6) return LessonExamples.ListExample(which>=11?which+1:which);
-        if (which == 1) return Loop();
-        if (which == 2) return Approval();
-        if (which == 3) return Reminder();
-        return EvenOdd();
-    }
-    public static string[] TemplateNames() {
-        return new[] { "Tek mi, çift mi?", "1'den 5'e toplam (döngü)", "Onay akışı", "Gecikmeli hatırlatıcı", "İki sayıyı topla", "Faktöriyel (döngü)", "Doğrusal arama", "İkili arama", "Kabarcık sıralama", "Seçmeli sıralama", "Eklemeli sıralama", "Hızlı sıralama", "Birleştirme sıralaması" };
-    }
-
-    static Chart Addition(){
-        var d=new Chart();
-        var start=d.Add(Shape.Start,0,0);
-        var a=d.Add(Shape.Data,0,110,"Birinci sayıyı gir");a.Rule="birinci";
-        var b=d.Add(Shape.Data,0,220,"İkinci sayıyı gir");b.Rule="ikinci";
-        var sum=d.Add(Shape.Process,0,330,"İki sayıyı topla");sum.Rule="toplam = birinci + ikinci";
-        var output=d.Add(Shape.Display,0,440,"Toplamı göster");output.Rule="Toplam = {toplam}";
-        var end=d.Add(Shape.End,0,550);
-        d.Link(start,a,"");d.Link(a,b,"");d.Link(b,sum,"");d.Link(sum,output,"");d.Link(output,end,"");return d;
-    }
+    public static Chart Example() { return EvenOdd(); }
     static Chart EvenOdd() {
         Chart d = new Chart();
         Box a = d.Add(Shape.Start, 0, 0, Style.Bilingual(Shape.Start));
@@ -111,53 +87,6 @@ public class Chart {
         Box z = d.Add(Shape.End, 0, 502, Style.Bilingual(Shape.End));
         b.Rule = "sayi"; b.ActionId = "integer"; c.Rule = "ciftmi(sayi)"; l.Rule = "Çift"; r.Rule = "Tek";
         d.Link(a, b, ""); d.Link(b, c, ""); d.Link(c, l, "Evet"); d.Link(c, r, "Hayır"); d.Link(l, z, ""); d.Link(r, z, "");
-        return d;
-    }
-
-    static Chart Loop() {
-        Chart d = new Chart();
-        Box a = d.Add(Shape.Start, 0, 0, Style.Bilingual(Shape.Start));
-        Box z0 = d.Add(Shape.Process, 0, 112, "Sıfırla");
-        Box s1 = d.Add(Shape.Process, 0, 224, "Sayacı başlat");
-        Box t = d.Add(Shape.Process, 0, 336, "Toplamı artır");
-        Box inc = d.Add(Shape.Process, 0, 448, "Sayacı artır");
-        Box c = d.Add(Shape.Decision, 0, 580, "Sayaç 5 veya küçük mü?");
-        Box z = d.Add(Shape.Display, -180, 724, "Sonucu yaz");
-        Box e = d.Add(Shape.End, -180, 842, Style.Bilingual(Shape.End));
-        z0.Rule = "toplam = 0"; s1.Rule = "sayac = 1";
-        t.Rule = "toplam = toplam + sayac"; inc.Rule = "sayac = sayac + 1";
-        c.Rule = "sayac <= 5"; // 1+2+3+4+5 = 15
-        z.Rule = "Toplam = {toplam}";
-        d.Link(a, z0, ""); d.Link(z0, s1, ""); d.Link(s1, t, ""); d.Link(t, inc, ""); d.Link(inc, c, "");
-        d.Link(c, z, "Hayır"); d.Link(z, e, "");
-        d.Link(c, t, "Evet");
-        return d;
-    }
-
-    static Chart Approval() {
-        Chart d = new Chart();
-        Box a = d.Add(Shape.Start, 0, 0, Style.Bilingual(Shape.Start));
-        Box f = d.Add(Shape.ManualInput, 0, 120, "Tutarı gir");
-        Box k = d.Add(Shape.Decision, 0, 250, "Tutar 1000'den küçük mü?");
-        Box y = d.Add(Shape.Process, -170, 392, "Onaya gönder");
-        Box n = d.Add(Shape.Process, 170, 392, "Yönetici onayı");
-        Box o = d.Add(Shape.Display, 0, 512, "Sonucu göster");
-        Box z = d.Add(Shape.End, 0, 626, Style.Bilingual(Shape.End));
-        f.Rule = "tutar"; k.Rule = "tutar < 1000"; o.Rule = "Sonuç = {sonuc}";
-        y.Rule = "sonuc = tutar * 0,18"; n.Rule = "sonuc = tutar * 0,08";
-        d.Link(a, f, ""); d.Link(f, k, ""); d.Link(k, y, "Evet"); d.Link(k, n, "Hayır");
-        d.Link(y, o, ""); d.Link(n, o, ""); d.Link(o, z, "");
-        return d;
-    }
-
-    static Chart Reminder() {
-        Chart d = new Chart();
-        Box a = d.Add(Shape.Start, 0, 0, Style.Bilingual(Shape.Start));
-        Box w = d.Add(Shape.Delay, 0, 118, "Bekle");
-        Box m = d.Add(Shape.Display, 0, 236, "Hatırlatma gönder");
-        Box z = d.Add(Shape.End, 0, 350, Style.Bilingual(Shape.End));
-        w.DelaySeconds = 3m; m.Rule = "Süre doldu";
-        d.Link(a, w, ""); d.Link(w, m, ""); d.Link(m, z, "");
         return d;
     }
 

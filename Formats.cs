@@ -550,8 +550,6 @@ static class Formats {
         // Real Flowgorithm files put loop statements directly under <while>/<do>/<for>; only <then>/<else> are wrapped.
         static XElement Body(string name, List<XElement> items) { return new XElement(name, items); }
         static XElement Loop(string kind, string expression, List<XElement> items) { return new XElement(kind, new XAttribute("expression", expression), items); }
-        // Statements of a loop: files written by Flowgorithm have them as direct children, older exports of this program used <body>.
-        static IEnumerable<XElement> LoopKids(XElement e) { var b = e.Element("body"); return b != null ? b.Elements() : e.Elements(); }
 
         void Seq(Box cur, HashSet<string> stops, List<XElement> list) {
             while (cur != null && !stops.Contains(cur.Id)) {
@@ -632,12 +630,86 @@ static class Formats {
                     foreach (var raw in Engine.Statements(rule)) Assignments(raw, list);
                     return;
                 case Shape.Delay: list.Add(Comment("Bekle: " + Engine.Number(b.DelaySeconds) + " sn")); return;
-                case Shape.Function: list.Add(Comment("Fonksiyon (Flowgorithm'e aktarılamadı, elle ekle): " + b.Label)); return;
+                case Shape.Function: FunctionStatement(b, list); return;
                 case Shape.Note: if (!string.IsNullOrWhiteSpace(b.Label)) list.Add(Comment(b.Label)); return;
                 default: return;
             }
         }
         static XElement Assignment(string name, string expr) { return new XElement("assign", new XAttribute("variable", name), new XAttribute("expression", expr)); }
+        static XElement If(string cond, List<XElement> then, List<XElement> otherwise = null) { return new XElement("if", new XAttribute("expression", cond), Body("then", then), Body("else", otherwise ?? new List<XElement>())); }
+        static List<XElement> L(params XElement[] items) { return items.ToList(); }
+
+        // Function shape (LessonExamples.Function) written out as plain Flowgorithm steps with the same result.
+        int fnCount;
+        void FunctionStatement(Box b, List<XElement> list) {
+            int type; string key = string.IsNullOrWhiteSpace(b.Rule) ? "sonuc" : b.Rule.Trim(); Engine.CheckName(key);
+            if (!int.TryParse(b.ActionId, out type)) throw Unsupported("\"" + Engine.Name(b) + "\" fonksiyonunda işlem seçilmemiş.");
+            var a = (b.Settings ?? "").Split(';').Select(x => x.Trim()).ToList();
+            Func<int, string> arg = i => { if (i >= a.Count || a[i].Length == 0) throw Unsupported("\"" + Engine.Name(b) + "\" fonksiyonunun girdileri eksik."); return ToFlowExpr(a[i]); };
+            string p = "fn" + (++fnCount) + "_";
+            switch (type) {
+                case 0: Declare(key, "Real"); list.Add(Assignment(key, "(" + arg(0) + ") ^ (" + arg(1) + ")")); return;
+                case 1: Declare(key, "Real"); list.Add(Assignment(key, "Sqrt(" + arg(0) + ")")); return;
+                case 2: Declare(key, "Real"); list.Add(Assignment(key, "Log10(" + arg(0) + ")")); return;
+                case 5: {
+                    string v = a[0], t; bool textVar = VarType.TryGetValue(v, out t) && t == "String";
+                    Declare(key, "Real"); list.Add(Assignment(key, "Len(" + (textVar ? v : "\"" + v.Trim('"').Replace("\"", "'") + "\"") + ")")); return; }
+                case 6: case 7: Search(type == 7, a, arg, p, key, list); return;
+                case 8: case 9: case 10: case 12: case 13: Sort(type, a, arg, p, key, list); return;
+                default: // 3 date, 4 upper case, 11 text to number: Flowgorithm has no such function
+                    list.Add(Comment("Fonksiyon (Flowgorithm'de karşılığı yok, elle ekle): " + b.Label)); return;
+            }
+        }
+        string FillArray(List<string> a, int from, Func<int, string> arg, string arr, List<XElement> list) {
+            int n = a.Count - from; ArrayDecl[arr] = Math.Max(1, n);
+            for (int k = 0; k < n; k++) list.Add(Assignment(arr + "[" + k + "]", arg(from + k)));
+            return n.ToString(CultureInfo.InvariantCulture);
+        }
+        void Search(bool binary, List<string> a, Func<int, string> arg, string p, string key, List<XElement> list) {
+            string arr = p + "liste", hedef = p + "hedef", i = p + "i";
+            Declare(hedef, "Real"); Declare(key, "Real"); Declare(i, "Integer");
+            list.Add(Assignment(hedef, arg(0)));
+            string n = FillArray(a, 1, arg, arr, list);
+            list.Add(Assignment(key, "-1"));
+            if (!binary) { // from the end, so the first match is the one that stays
+                list.Add(Assignment(i, n + " - 1"));
+                list.Add(Loop("while", i + " >= 0", L(If(arr + "[" + i + "] == " + hedef, L(Assignment(key, i))), Assignment(i, i + " - 1"))));
+                return;
+            }
+            string lo = p + "alt", hi = p + "ust"; Declare(lo, "Integer"); Declare(hi, "Integer");
+            list.Add(Assignment(lo, "0")); list.Add(Assignment(hi, n + " - 1"));
+            list.Add(Loop("while", lo + " <= " + hi + " && " + key + " == -1", L(
+                Assignment(i, "Int((" + lo + " + " + hi + ") / 2)"),
+                If(arr + "[" + i + "] == " + hedef, L(Assignment(key, i)),
+                   L(If(arr + "[" + i + "] < " + hedef, L(Assignment(lo, i + " + 1")), L(Assignment(hi, i + " - 1"))))))));
+        }
+        void Sort(int type, List<string> a, Func<int, string> arg, string p, string key, List<XElement> list) {
+            string arr = p + "liste", i = p + "i", j = p + "j", m = p + "m", t = p + "gecici";
+            Declare(i, "Integer"); Declare(j, "Integer"); Declare(t, "Real"); Declare(key, "String");
+            string n = FillArray(a, 0, arg, arr, list);
+            Func<string, string, List<XElement>> swap = (x, y) => L(Assignment(t, arr + "[" + x + "]"), Assignment(arr + "[" + x + "]", arr + "[" + y + "]"), Assignment(arr + "[" + y + "]", t));
+            if (type == 8) { // bubble
+                list.Add(Assignment(i, "0"));
+                list.Add(Loop("while", i + " < " + n + " - 1", L(Assignment(j, "0"),
+                    Loop("while", j + " < " + n + " - 1 - " + i, L(If(arr + "[" + j + "] > " + arr + "[" + j + " + 1]", swap(j, j + " + 1")), Assignment(j, j + " + 1"))),
+                    Assignment(i, i + " + 1"))));
+            } else if (type == 9) { // selection
+                Declare(m, "Integer");
+                list.Add(Assignment(i, "0"));
+                var pass = L(Assignment(m, i), Assignment(j, i + " + 1"),
+                    Loop("while", j + " < " + n, L(If(arr + "[" + j + "] < " + arr + "[" + m + "]", L(Assignment(m, j))), Assignment(j, j + " + 1"))));
+                pass.AddRange(swap(i, m)); pass.Add(Assignment(i, i + " + 1"));
+                list.Add(Loop("while", i + " < " + n + " - 1", pass));
+            } else { // insertion; quick and merge sort give the same list and are written as insertion sort
+                if (type != 10) list.Add(Comment((type == 12 ? "Hızlı" : "Birleştirme") + " sıralaması burada eklemeli sıralama olarak yazıldı; sonuç aynıdır."));
+                list.Add(Assignment(i, "1"));
+                list.Add(Loop("while", i + " < " + n, L(Assignment(j, i),
+                    Loop("while", j + " > 0", L(If(arr + "[" + j + " - 1] > " + arr + "[" + j + "]", swap(j + " - 1", j).Concat(L(Assignment(j, j + " - 1"))).ToList(), L(Assignment(j, "0"))))),
+                    Assignment(i, i + " + 1"))));
+            }
+            list.Add(Assignment(key, "\"\"")); list.Add(Assignment(i, "0"));
+            list.Add(Loop("while", i + " < " + n, L(If(i + " > 0", L(Assignment(key, key + " & \"; \""))), Assignment(key, key + " & ToString(" + arr + "[" + i + "])"), Assignment(i, i + " + 1"))));
+        }
         void Assignments(string statement, List<XElement> list) {
             if (statement.Length == 0) return;
             var inc = Incr.Match(statement); string name, op, expr;
@@ -769,7 +841,6 @@ static class Formats {
         }
 
         // ---- user functions are inlined: parameters become assignments, locals get a name prefix, the result goes to a fresh variable
-        static readonly string[] CallAttrs = { "expression" };
         public List<XElement> Expand(IEnumerable<XElement> stmts, int depth) {
             var res = new List<XElement>();
             foreach (var st in stmts) {
@@ -858,7 +929,6 @@ static class Formats {
                 }
             }
             foreach (var d in body.SelectMany(x => x.DescendantsAndSelf("declare")).ToList()) Declare(d);
-            foreach (var x in body.Where(b => b.Name.LocalName == "declare").ToList()) { }
             var expanded = Expand(body.Where(b => b.Name.LocalName != "declare"), depth);
             pre.AddRange(expanded);
             if (retVar.Length == 0) return null;

@@ -304,10 +304,6 @@ class Editor:Form {
     void ApplyWidth(float w){if(board.Wire==null)return;var e=board.Wire;board.Modify(delegate{e.Width=w;});}
     void ApplyDash(bool on){if(board.Wire==null)return;var e=board.Wire;board.Modify(delegate{e.Dashed=on;});}
     void ApplyFont(float f){if(board.Sel.Count==0)return;board.Modify(delegate{foreach(var b in board.Sel)b.FontSize=f;});}
-    void ResetFormat(){
-        if(board.Sel.Count>0)board.Modify(delegate{foreach(var b in board.Sel){b.Fill=-1;b.WhiteFill=false;b.Stroke=-1;b.FontSize=0;}});
-        else if(board.Wire!=null){var e=board.Wire;board.Modify(delegate{e.Stroke=-1;e.Width=0;e.Dashed=false;});}
-    }
     void Align(string mode){if(board.Sel.Count<2)return;var pick=board.Sel.ToList();board.Modify(delegate{Arrange.Align(pick,mode);});}
     void Distribute(bool horizontal){if(board.Sel.Count<3)return;var pick=board.Sel.ToList();board.Modify(delegate{Arrange.Distribute(pick,horizontal);});}
     void AutoLayout(){if(board.Doc.Boxes.Count<2)return;board.Modify(delegate{Arrange.Auto(board.Doc);});board.Fit();}

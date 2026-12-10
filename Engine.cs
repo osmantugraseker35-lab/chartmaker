@@ -50,6 +50,7 @@ class Arithmetic {
             case "cos":return (double)Math.Cos(d);
             case "tan":return (double)Math.Tan(d);
             case "log":case "ln":if(v<=0)throw new FormatException("Logaritma için pozitif sayı gerekir.");return (double)Math.Log(d);
+            case "log10":if(v<=0)throw new FormatException("Logaritma için pozitif sayı gerekir.");return Math.Log10(d);
             case "exp":return (double)Math.Exp(d);
             case "random":if(v<1)throw new FormatException("random(n) için n en az 1 olmalı.");return Dice.Next((int)Math.Min(v,int.MaxValue));
             default:throw new FormatException("Tanımsız değişken: "+name);
@@ -289,6 +290,9 @@ class Engine {
     // Declared types (Integer, Boolean) from a Flowgorithm file: an Integer keeps only the whole part, as in Flowgorithm (5 / 3 -> 1).
     public readonly Dictionary<string,string> Types=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
     [ThreadStatic] static Dictionary<string,string> current;
+    // Sizes of fixed arrays from the Start shape ("a[5]"): writing a[5] or beyond is an error, as in Flowgorithm.
+    public readonly Dictionary<string,int> Sizes=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
+    [ThreadStatic] static Dictionary<string,int> sizes;
     static string BaseName(string key){int b=key.IndexOf('[');return b<0?key:key.Substring(0,b);}
     internal static double Fit(string key,double v,Dictionary<string,string> types){
         string t;if(types==null || !types.TryGetValue(BaseName(key),out t))return v;
@@ -354,7 +358,11 @@ class Engine {
         if(b<0){CheckName(raw);return raw;}
         string name=raw.Substring(0,b).Trim();CheckName(name);
         if(!raw.EndsWith("]"))throw new FormatException("Kapanış köşeli parantezi eksik.");
-        return Arithmetic.ElementKey(name,Arithmetic.Value(raw.Substring(b+1,raw.Length-b-2),numbers,texts));
+        double at=Arithmetic.Value(raw.Substring(b+1,raw.Length-b-2),numbers,texts);
+        string key=Arithmetic.ElementKey(name,at);int size;
+        if(sizes!=null && sizes.TryGetValue(name,out size) && at>=size)
+            throw new FormatException(name+"["+Number(at)+"]: dizinin dışında. Dizi "+size+" elemanlı (0–"+(size-1)+").");
+        return key;
     }
     public static void CheckName(string name){if(!Regex.IsMatch(name,@"^[\p{L}_][\p{L}\p{Nd}_]*$"))throw new FormatException("Değişken adı harf veya alt çizgi ile başlamalı, boşluk içermemeli.");}
 
@@ -559,7 +567,7 @@ class Engine {
     }
     public string Step(string input){
         if(Finished)return "";if(Steps>=MaxSteps)throw new FormatException("100.000 adım sınırına ulaşıldı. Döngü bitmiyor olabilir; döngünün bitiş koşulunu kontrol et.");
-        current=Types;
+        current=Types;sizes=Sizes;
         Box node=Current;var exits=Model.Edges.Where(e=>e.From==node.Id).ToList();string log=node.Label;
         if(node.Kind==Shape.End && exits.Count>0)throw new FormatException(Name(node)+": Bitiş şeklinden çıkan oku kaldır.");
         if(node.ActionId=="message"){LatestOutput=node.Label;log="Çıktı → "+LatestOutput;}
@@ -598,7 +606,7 @@ class Engine {
                     var dyn=Regex.Match(name,@"^([\p{L}_][\p{L}\p{Nd}_]*)\[\]$");
                     if(dyn.Success){if(type!=null)Types[dyn.Groups[1].Value]=type;continue;} // size known only while running
                     if(type!=null)Types[arr.Success?arr.Groups[1].Value:name]=type;
-                    if(arr.Success){int size=int.Parse(arr.Groups[2].Value);if(size>10000)throw new FormatException("Dizi en fazla 10.000 eleman olabilir.");
+                    if(arr.Success){int size=int.Parse(arr.Groups[2].Value);if(size>10000)throw new FormatException("Dizi en fazla 10.000 eleman olabilir.");Sizes[arr.Groups[1].Value]=size;
                         bool textArray=kv.Length==2 && kv[1].Trim().StartsWith("\"");
                         for(int k=0;k<size;k++){string key=arr.Groups[1].Value+"["+k+"]";if(textArray)TextValues[key]="";else Variables[key]=0;}continue;}
                     CheckName(name);
