@@ -253,7 +253,7 @@ class Board:Control {
             UpdateState();return;
         }
         int h=HitHandle(e.Location);
-        if(h>=0){resizing=true;handle=h;startBounds=Sel[0].Bounds();Remember();Capture=true;return;}
+        if(h>=0){resizing=true;handle=h;startBounds=Sel[0].Bounds();Capture=true;return;} // undo step is taken on the first real move
         Box hit=Hit(p);
         if(hit!=null){
             bool ctrl=(ModifierKeys & Keys.Control)==Keys.Control;
@@ -307,6 +307,8 @@ class Board:Control {
             Invalidate();return;
         }
         if(resizing && Sel.Count==1){
+            if(!moved && Math.Abs(e.X-start.X)+Math.Abs(e.Y-start.Y)<2)return;
+            if(!moved){Remember();moved=true;}
             float dx=(e.X-start.X)/Zoom,dy=(e.Y-start.Y)/Zoom;
             RectangleF r=startBounds;
             float l=r.Left,t=r.Top,rt=r.Right,bt=r.Bottom;
@@ -332,7 +334,7 @@ class Board:Control {
 
     protected override void OnMouseUp(MouseEventArgs e){
         base.OnMouseUp(e);
-        if(dragging && moved)Modified();else if(resizing)Modified();
+        if((dragging || resizing) && moved)Modified();
         if(rubber){
             if(rubberRect.Width*Zoom>3 && rubberRect.Height*Zoom>3){
                 if((ModifierKeys & Keys.Control)!=Keys.Control)Sel.Clear();
@@ -343,7 +345,15 @@ class Board:Control {
         dragging=panning=resizing=false;Capture=false;handle=-1;vGuide=hGuide=float.NaN;
         Cursor=(Linking||Erasing)?Cursors.Cross:Cursors.Default;
     }
-    protected override void OnMouseCaptureChanged(EventArgs e){base.OnMouseCaptureChanged(e);if(!Capture){dragging=panning=resizing=false;rubber=false;}}
+    // Capture lost mid-drag (Alt+Tab, a popup): the shapes have already moved, so report the change;
+    // otherwise the chart is not marked unsaved and closing would not ask to save.
+    protected override void OnMouseCaptureChanged(EventArgs e){
+        base.OnMouseCaptureChanged(e);
+        if(Capture)return;
+        bool pending=(dragging || resizing) && moved;
+        dragging=panning=resizing=false;rubber=false;moved=false;handle=-1;vGuide=hGuide=float.NaN;
+        if(pending)Modified();
+    }
     protected override void OnMouseDoubleClick(MouseEventArgs e){
         base.OnMouseDoubleClick(e);
         if(e.Button==MouseButtons.Left && !Linking && !Erasing && (Sel.Count>0 || Wire!=null)){dragging=false;Capture=false;if(EditRequested!=null)EditRequested();}

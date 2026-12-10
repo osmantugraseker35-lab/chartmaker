@@ -93,7 +93,8 @@ class Runner:Form {
         play.Text=automatic?"Duraklat":"Devam et";play.Enabled=running;step.Enabled=running && !ask;
         output.Text=engine.LatestOutput.Length==0?"—":engine.LatestOutput;
         variables.Text=engine.Variables.Count+engine.TextValues.Count==0?"—":String.Join("   ·   ",engine.Variables.Select(v=>v.Key+" = "+engine.Show(v.Key,v.Value)).Concat(engine.TextValues.Select(v=>v.Key+" = \""+v.Value+"\"")));
-        status.Text=running?engine.Current.Label:"Tamamlandı · "+engine.Steps+" adım";
+        // a run that stops at a shape with no arrow says so instead of looking like a normal finish
+        status.Text=running?engine.Current.Label:"Tamamlandı · "+engine.Steps+" adım"+(engine.Current.Kind==Shape.End||engine.Current.Kind==Shape.Terminal?"":" · Bitiş'e ulaşmadı");
         if(ask && engine.Current.Kind==Shape.Window && windowStep!=engine.Steps && (automatic || breakpointStep!=engine.Steps)){windowStep=engine.Steps;string answer;try{answer=LessonExamples.WindowInput(this,engine.Current);}catch(Exception ex){Fail(ex);return;}if(answer==null){Close();return;}input.Text=answer;Submit();return;}
         if(ask){input.Focus();if(demo){input.Text="8";input.SelectAll();}}
         if(IsDelay){if(automatic || waiting){elapsed.Start();step.Enabled=false;clock.Interval=40;clock.Start();}play.Text=elapsed.IsRunning?"Duraklat":"Devam et";DelayStatus();return;}clock.Interval=(int)speed.Value;

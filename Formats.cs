@@ -266,6 +266,7 @@ static class Formats {
             if (b.Kind == Shape.Delay) obj.Add(new XAttribute("akisDelay", b.DelaySeconds.ToString(CultureInfo.InvariantCulture)));
             if (b.DataOutput) obj.Add(new XAttribute("akisOutput", "1"));
             if (b.Breakpoint) obj.Add(new XAttribute("akisBreakpoint", "1"));
+            if (!string.IsNullOrEmpty(b.Picture)) obj.Add(new XAttribute("akisPicture", b.Picture)); // Window image
             obj.Add(cell); root.Add(obj);
         }
         int n = 0;
@@ -401,7 +402,7 @@ static class Formats {
             string html; st.TryGetValue("html", out html);
             b.Label = PlainText(c.Value, html == "1");
             b.Rule = c.Attr("akisRule") ?? ""; b.ActionId = c.Attr("akisAction") ?? ""; b.Settings = c.Attr("akisSettings") ?? "";
-            b.DataOutput = c.Attr("akisOutput") == "1"; b.Breakpoint = c.Attr("akisBreakpoint") == "1";
+            b.DataOutput = c.Attr("akisOutput") == "1"; b.Breakpoint = c.Attr("akisBreakpoint") == "1"; b.Picture = c.Attr("akisPicture") ?? "";
             decimal delay; if (c.Attr("akisDelay") != null && decimal.TryParse(c.Attr("akisDelay"), NumberStyles.Number, CultureInfo.InvariantCulture, out delay) && delay >= 0 && delay <= 86400) b.DelaySeconds = delay;
             int fill = ColorArgb(st, "fillColor"), stroke = ColorArgb(st, "strokeColor");
             if (fill != -1 && fill != Style.Fill[(int)kind].ToArgb()) b.Fill = fill;
@@ -423,6 +424,7 @@ static class Formats {
             string html; st.TryGetValue("html", out html);
             string label = PlainText(c.Value, html == "1");
             string fromChild; if (label.Length == 0 && edgeLabels.TryGetValue(c.Id, out fromChild)) label = fromChild;
+            if (Engine.IsBranch(made[c.Source].Kind)) label = BranchLabel(label); // yes/no, true/false, y/n -> Evet/Hayır, as for JSON
             string es; st.TryGetValue("edgeStyle", out es);
             var edge = new Edge { From = c.Source, To = c.Target, Label = label, Ortho = es != null && es.IndexOf("orthogonal", StringComparison.OrdinalIgnoreCase) >= 0 };
             string dash; if (st.TryGetValue("dashed", out dash) && dash == "1") edge.Dashed = true;
@@ -496,12 +498,11 @@ static class Formats {
         }
         static Exception Unsupported(string text) { return new InvalidDataException("Flowgorithm'e aktarılamadı: " + text); }
 
+        // Same entry as the runner, so a stray note or title does not block an export that runs fine.
         public Box FindStart() {
-            var starts = chart.Boxes.Where(b => b.Kind == Shape.Start).ToList();
-            if (starts.Count == 1) return starts[0];
-            if (starts.Count > 1) throw Unsupported("şemada birden fazla Başlangıç var.");
-            var roots = chart.Boxes.Where(b => !chart.Edges.Any(e => e.To == b.Id)).ToList();
-            if (roots.Count == 1) return roots[0];
+            if (chart.Boxes.Count(b => b.Kind == Shape.Start) > 1) throw Unsupported("şemada birden fazla Başlangıç var.");
+            var entry = Engine.Entry(chart);
+            if (entry != null) return entry;
             throw Unsupported("tek bir başlangıç şekli bulunamadı.");
         }
 
@@ -582,7 +583,7 @@ static class Formats {
                     }
                 }
                 if (!visited.Add(cur.Id)) throw Unsupported("\"" + Engine.Name(cur) + "\" birden fazla yoldan ulaşılan, yapısal olmayan bir birleşim.");
-                if (cur.Kind == Shape.End) return;
+                if (cur.Kind == Shape.End) { Statement(cur, list); return; } // an End can still show a message
                 if (IsBranch(cur)) {
                     Edge yes, no; Yn(cur, out yes, out no);
                     string merge = FindMerge(yes.To, no.To);
@@ -604,7 +605,8 @@ static class Formats {
         static XElement Comment(string text) { return new XElement("comment", new XAttribute("text", (text ?? "").Replace("\r", "").Replace("\n", " "))); }
         void Statement(Box b, List<XElement> list) {
             string rule = (b.Rule ?? "").Trim();
-            if (b.Kind == Shape.Start) { return; }
+            // the actions below work on any shape, Start and End included, exactly as the runner does
+            if (b.ActionId == "customRule") { foreach (var raw in Engine.Statements(rule)) Assignments(raw, list); return; }
             if (b.ActionId == "message") { list.Add(new XElement("output", new XAttribute("expression", FlowOutput(b.Label)), new XAttribute("newline", "True"))); return; }
             if (b.ActionId == "customMessage") { list.Add(new XElement("output", new XAttribute("expression", FlowOutput(b.Rule)), new XAttribute("newline", "True"))); return; }
             if (b.ActionId == "log") { list.Add(Comment(b.Label)); return; }
@@ -616,17 +618,21 @@ static class Formats {
                 case Shape.Data: case Shape.ManualInput:
                     if (b.DataOutput) { list.Add(new XElement("output", new XAttribute("expression", FlowOutput(rule.Length == 0 ? b.Label : rule)), new XAttribute("newline", "True"))); return; }
                     string name = rule.Length == 0 ? "sayi" : rule; if (name.IndexOf('[') < 0) Engine.CheckName(name);
-                    Declare(name, b.ActionId == "text" ? "String" : "Real");
+                    Declare(name, b.ActionId == "text" ? "String" : b.ActionId == "integer" ? "Integer" : "Real");
                     list.Add(new XElement("input", new XAttribute("variable", name))); return;
+                case Shape.Window: { // a value window is an input; a button-only window sets its variable to 1
+                    string w = rule.Length == 0 ? "sonuc" : rule; if (w.IndexOf('[') < 0) Engine.CheckName(w);
+                    if (b.ActionId == "click") { Declare(w, "Real"); list.Add(Assignment(w, "1")); return; }
+                    Declare(w, b.ActionId == "text" ? "String" : "Real");
+                    list.Add(new XElement("input", new XAttribute("variable", w))); return; }
                 case Shape.Display:
                     list.Add(new XElement("output", new XAttribute("expression", FlowOutput(rule.Length == 0 ? b.Label : rule)), new XAttribute("newline", "True"))); return;
                 case Shape.Process: case Shape.Preparation: case Shape.Subprocess: case Shape.ManualWork:
                     if (rule.Length == 0) { if (!string.IsNullOrWhiteSpace(b.Label)) list.Add(Comment(b.Label)); return; }
-                    foreach (var raw in rule.Split(new[] { ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries)) Assignments(raw.Trim(), list);
+                    foreach (var raw in Engine.Statements(rule)) Assignments(raw, list);
                     return;
                 case Shape.Delay: list.Add(Comment("Bekle: " + Engine.Number(b.DelaySeconds) + " sn")); return;
-                case Shape.Function: list.Add(Comment("Fonksiyon: " + b.Label)); return;
-                case Shape.Window: list.Add(Comment("Pencere: " + b.Label)); return;
+                case Shape.Function: list.Add(Comment("Fonksiyon (Flowgorithm'e aktarılamadı, elle ekle): " + b.Label)); return;
                 case Shape.Note: if (!string.IsNullOrWhiteSpace(b.Label)) list.Add(Comment(b.Label)); return;
                 default: return;
             }
@@ -643,7 +649,9 @@ static class Formats {
                 if (!m.Success) { list.Add(Comment(statement)); return; }
                 name = m.Groups["name"].Value; op = m.Groups["op"].Value; expr = m.Groups["expr"].Value;
             }
-            Declare(name, "Real"); expr = ToFlowExpr(expr);
+            // a quoted piece or a text call makes the variable a String; otherwise Flowgorithm rejects the file
+            Declare(name, Regex.IsMatch(expr, "[\"']|\\b(?:tostring|char|tochar)\\s*\\(", RegexOptions.IgnoreCase) || (VarType.ContainsKey(expr.Trim()) && VarType[expr.Trim()] == "String") ? "String" : "Real");
+            expr = ToFlowExpr(expr);
             switch (op) {
                 case "=": list.Add(Assignment(name, expr)); return;
                 case "+=": case "-=": case "*=": case "/=": case "%=":

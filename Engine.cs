@@ -180,8 +180,8 @@ class Engine {
         var staged=new Dictionary<string,double>(numbers,StringComparer.OrdinalIgnoreCase);
         var stagedText=new Dictionary<string,string>(texts,StringComparer.OrdinalIgnoreCase);
         var changed=new List<string>();
-        var statements=rule.Split(new[]{';','\n','\r'},StringSplitOptions.RemoveEmptyEntries);
-        if(statements.Length==0)throw new FormatException("Bir işlem yaz. Örnek: sayi += 5");
+        var statements=Statements(rule);
+        if(statements.Count==0)throw new FormatException("Bir işlem yaz. Örnek: sayi += 5");
         foreach(var raw in statements){
             string statement=raw.Trim();if(statement.Length==0)continue;
             var inc=Increment.Match(statement);string name,op,expression;
@@ -191,6 +191,11 @@ class Engine {
             string textResult;
             if(op=="=" && TextExpression(expression,staged,stagedText,out textResult)){
                 stagedText[name]=textResult;staged.Remove(name);if(!changed.Contains(name,StringComparer.OrdinalIgnoreCase))changed.Add(name);continue;
+            }
+            string oldText;
+            if(op=="+=" && stagedText.TryGetValue(name,out oldText)){ // ad += "Can" appends to text
+                if(!TextExpression(expression,staged,stagedText,out textResult))textResult=Piece(expression,staged,stagedText);
+                stagedText[name]=oldText+textResult;if(!changed.Contains(name,StringComparer.OrdinalIgnoreCase))changed.Add(name);continue;
             }
             double value, old;
             if(op=="=" && Arithmetic.IsBoolean(expression))value=Arithmetic.Compare(expression,staged,stagedText)?1:0;
@@ -210,6 +215,18 @@ class Engine {
         }
         return String.Join(", ",changed.Select(name=>{string t;return stagedText.TryGetValue(name,out t)?name+" = \""+t+"\"":name+" = "+Number(staged[name]);}).ToArray());
     }
+    // Splits a rule at ';' and line breaks, but not at a ';' inside quoted text: msg = "a;b".
+    internal static List<string> Statements(string rule){
+        var list=new List<string>();var cur=new System.Text.StringBuilder();char quote='\0';
+        foreach(char c in rule??""){
+            if(c=='\n'||c=='\r'){quote='\0';Flush(list,cur);continue;} // an unclosed quote ends with its line
+            if((c=='"'||c=='\'') && (quote=='\0'||quote==c))quote=quote=='\0'?c:'\0';
+            else if(c==';' && quote=='\0'){Flush(list,cur);continue;}
+            cur.Append(c);
+        }
+        Flush(list,cur);return list;
+    }
+    static void Flush(List<string> list,System.Text.StringBuilder cur){string s=cur.ToString().Trim();if(s.Length>0)list.Add(s);cur.Clear();}
     static readonly Regex ToStringCall=new Regex(@"^tostring\s*\((?<v>.*)\)$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     static readonly Regex CharCall=new Regex(@"^char\s*\(\s*(?<s>.+?)\s*,\s*(?<i>[^,]+?)\s*\)$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     static string TextOf(string p,Dictionary<string,string> texts){
@@ -295,11 +312,17 @@ class Engine {
         Model=model;
         var explicitStarts=model.Boxes.Where(b=>b.Kind==Shape.Start).ToList();
         if(explicitStarts.Count>1)throw new FormatException("Şemada tek bir Başlangıç şekli olmalı.");
-        if(explicitStarts.Count==1){Current=explicitStarts[0];return;}
+        Current=Entry(model);
+        if(Current==null)throw new FormatException("Başlangıç için tek bir giriş şekli belirle. Başlangıç şekline gelen ok olmamalı.");
+    }
+    // The shape a run starts from: the only Start shape, else the only Terminal entry, else the only entry; null when unclear.
+    internal static Box Entry(Chart model){
+        var explicitStarts=model.Boxes.Where(b=>b.Kind==Shape.Start).ToList();
+        if(explicitStarts.Count>0)return explicitStarts.Count==1?explicitStarts[0]:null;
         var roots=Roots(model);
         var starts=roots.Where(b=>b.Kind==Shape.Terminal).ToList();
-        if(starts.Count==1)Current=starts[0];else if(roots.Count==1)Current=roots[0];
-        else throw new FormatException("Başlangıç için tek bir giriş şekli belirle. Başlangıç şekline gelen ok olmamalı.");
+        if(starts.Count==1)return starts[0];
+        return roots.Count==1?roots[0]:null;
     }
     // Entry candidates: nothing points at them. Notes are annotations, and when the chart has any
     // arrows at all a shape with no arrows is a stray (a title or legend from an imported drawing), not an entry.
@@ -342,7 +365,9 @@ class Engine {
     public class Issue {
         public readonly Box Box;
         public readonly string Text;
-        public Issue(Box box,string text){Box=box;Text=text;}
+        // A warning does not stop the run (a dead end or a shape the run never reaches); only errors block running and EXE export.
+        public readonly bool Warning;
+        public Issue(Box box,string text,bool warning=false){Box=box;Text=text;Warning=warning;}
     }
     public static string KindName(Shape k){return Style.Names[(int)k];}
     public static string Name(Box b){
@@ -362,7 +387,7 @@ class Engine {
         if(starts.Count==0){
             var roots=Roots(model);
             if(roots.Count==0)list.Add(new Issue(null,"Hiçbir şekil başlangıç olamıyor. Başlangıç şekline gelen oku kaldır."));
-            else if(roots.Count>1)list.Add(new Issue(roots[1],"Birden fazla giriş şekli var. Başlangıç için tek giriş bırak."));
+            else if(roots.Count>1 && roots.Count(r=>r.Kind==Shape.Terminal)!=1)list.Add(new Issue(roots[1],"Birden fazla giriş şekli var. Başlangıç için tek giriş bırak."));
         }
         foreach(var b in model.Boxes){
             var exits=model.Edges.Where(e=>e.From==b.Id).ToList();
@@ -377,15 +402,30 @@ class Engine {
                 if(rule.Length==0 && !Regex.IsMatch(b.Label??"", @"[<>=!]|^(?:true|false|doğru|yanlış)$|(?:tekmi|ciftmi)\s*\("))list.Add(new Issue(b,"Karara çift tıklayıp bir koşul seç."));
                 if(rule.Length>0 && !Regex.IsMatch(rule,@"(==|!=|>=|<=|>|<|=|true|false|doğru|yanlış|tekmi\s*\(|ciftmi\s*\()|^\s*!?\s*[\p{L}_][\p{L}\p{Nd}_]*\s*$",RegexOptions.IgnoreCase))list.Add(new Issue(b,"Karar koşulunda karşılaştırma yok. Örnek: sayı % 2 == 0"));
             }else if(exits.Count>1)list.Add(new Issue(b,"Bu şekilden birden fazla ok çıkıyor. Dallanma için Karar ekle."));
-            if((b.Kind==Shape.Process||b.Kind==Shape.Preparation) && rule.Length>0 && rule.IndexOf('=')<1){
-                list.Add(new Issue(b,NumberOnly.IsMatch(rule)
-                    ? "'"+rule+"' tek başına hesaplama değil. 'sonuç = "+rule+"' yaz. Sayı çalıştırıcıda girilecekse şekli Girdi/Çıktı yap."
+            if((b.Kind==Shape.Process||b.Kind==Shape.Preparation) && rule.Length>0){
+                // sayi++ / --sayi are complete statements without '='
+                string bad=Statements(rule).FirstOrDefault(s=>s.IndexOf('=')<1 && !Increment.IsMatch(s));
+                if(bad!=null)list.Add(new Issue(b,NumberOnly.IsMatch(bad)
+                    ? "'"+bad+"' tek başına hesaplama değil. 'sonuç = "+bad+"' yaz. Sayı çalıştırıcıda girilecekse şekli Girdi/Çıktı yap."
                     : "Hesaplamada '=' yok. Örnek: sonuç = sayı * 2"));
             }
             if((b.Kind==Shape.Data||b.Kind==Shape.ManualInput) && !b.DataOutput && rule.Length>0 && !Regex.IsMatch(rule,@"^[\p{L}_][\p{L}\p{Nd}_]*(\[[^\]]+\])?$"))
                 list.Add(new Issue(b,"Değişken adı harf ya da alt çizgiyle başlamalı, boşluk içermemeli."));
         }
-        return list;
+        // Walk from the entry: shapes the run never reaches, and shapes where it stops before an End.
+        var entry=Entry(model);
+        if(entry!=null){
+            var byId=new Dictionary<string,Box>();foreach(var b in model.Boxes)byId[b.Id]=b;
+            var seen=new HashSet<string>{entry.Id};var queue=new Queue<Box>();queue.Enqueue(entry);
+            while(queue.Count>0){var cur=queue.Dequeue();foreach(var e in model.Edges){Box next;if(e.From==cur.Id && seen.Add(e.To) && byId.TryGetValue(e.To,out next))queue.Enqueue(next);}}
+            foreach(var b in model.Boxes){
+                if(b.Kind==Shape.Note)continue;
+                if(!seen.Contains(b.Id)){list.Add(new Issue(b,"Bu şekle Başlangıç'tan ulaşılamıyor. Çalıştırmada atlanır.",true));continue;}
+                if(b.Kind!=Shape.End && b.Kind!=Shape.Terminal && !model.Edges.Any(e=>e.From==b.Id))
+                    list.Add(new Issue(b,"Bu şekilden ok çıkmıyor. Akış Bitiş'e ulaşmadan burada durur.",true));
+            }
+        }
+        return list.OrderBy(i=>i.Warning).ToList(); // errors first
     }
     public static bool ReadsText(Box b){return b.ActionId=="text";}
     public static bool ReadNumber(string s,out double n){return double.TryParse((s??"").Trim().Replace(',','.'),NumberStyles.AllowLeadingSign|NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out n);}
@@ -485,16 +525,31 @@ class Engine {
     // "Sonuç = {sayi} * 2" becomes "Sonuç = 14": the label before '=' stays as
     // typed, the rest is evaluated when it parses. Text that does not parse is
     // left untouched, so plain sentences still print as written.
-    static string EvaluateTail(string text,Dictionary<string,double> variables){
-        int cut=text.LastIndexOf('=');
-        if(cut<0)return text;
-        string head=text.Substring(0,cut+1),tail=text.Substring(cut+1);
-        // only "7 * 2"-style arithmetic; text such as "4=divide" or "= 7." stays as written
-        if(Regex.IsMatch(tail,@"\p{L}") || !Regex.IsMatch(tail.Trim().TrimStart('-','+'),@"[-+*/%^]"))return text;
+    static string EvaluateTail(string tail,Dictionary<string,double> variables){
+        // only "7 * 2"-style arithmetic; text such as "divide" or " 7." stays as written
+        if(Regex.IsMatch(tail,@"\p{L}") || !Regex.IsMatch(tail.Trim().TrimStart('-','+'),@"[-+*/%^]"))return tail;
         string pad=tail.Substring(0,tail.Length-tail.TrimStart().Length);
-        try{return head+pad+Number(Arithmetic.Value(tail,variables));}
-        catch(FormatException){return text;}
-        catch(OverflowException){return text;}
+        try{return pad+Number(Arithmetic.Value(tail,variables));}
+        catch(FormatException){return tail;}
+        catch(OverflowException){return tail;}
+    }
+    // Output text: only the part after the last '=' that holds number placeholders is calculated,
+    // so typed text such as "Tarih = 10-12-2026" or "Oran = 3/4" prints exactly as written.
+    string Render(string text){
+        int cut=-1,level=0;
+        for(int i=0;i<text.Length;i++){char c=text[i];if(c=='\\' && i+1<text.Length){i++;continue;}if(c=='{')level++;else if(c=='}'&&level>0)level--;else if(c=='=' && level==0)cut=i;}
+        if(cut<0)return Interpolate(text);
+        string head=text.Substring(0,cut+1),tail=text.Substring(cut+1);
+        var holes=Regex.Matches(tail,@"(?<!\\)\{([^{}]+)\}").Cast<Match>().ToList();
+        if(holes.Count==0 || holes.Any(m=>IsTextPiece(m.Groups[1].Value)))return Interpolate(text);
+        return Interpolate(head)+EvaluateTail(Interpolate(tail),Variables);
+    }
+    // A placeholder whose value is text ("ad", "isimler[0]", "Ali", ToString(x)) is never calculated.
+    bool IsTextPiece(string p){
+        p=p.Trim();
+        if(p.Length>=2 && (p[0]=='"'||p[0]=='\'') && p[p.Length-1]==p[0])return true;
+        if(TextValues.ContainsKey(p) || IsTextCall(p))return true;
+        try{return ElementText(p,Variables,TextValues)!=null;}catch(FormatException){return true;}
     }
     // {x} is replaced by the value of x; \{ and \} stay as plain braces (text imported from Flowgorithm).
     string Interpolate(string text){
@@ -560,8 +615,7 @@ class Engine {
                 string name=Target(rule.Length==0?"sayi":rule,Variables,TextValues);number=Fit(name,number,Types);Variables[name]=number;TextValues.Remove(name);log+=" → "+name+" = "+Number(number);}
             else if(node.Kind==Shape.Delay){log+=" → "+Number(node.DelaySeconds)+" saniye";}
             else if(node.Kind==Shape.Display || (node.Kind==Shape.Data && node.DataOutput)){string text=rule.Length==0?(String.IsNullOrEmpty(node.Rule)?node.Label:node.Rule):rule; // " " is a real output
-                LatestOutput=Interpolate(text);
-                if(TextValues.Count==0)LatestOutput=EvaluateTail(LatestOutput,Variables);log="Çıktı → "+LatestOutput;}
+                LatestOutput=Render(text);log="Çıktı → "+LatestOutput;}
             else if((node.Kind==Shape.Process||node.Kind==Shape.Preparation||node.Kind==Shape.Subprocess||node.Kind==Shape.ManualWork) && rule.Length>0){
                 log+=" → "+ApplyAssignments(rule,Variables,TextValues,Types);}
         }

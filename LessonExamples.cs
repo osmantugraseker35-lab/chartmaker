@@ -125,7 +125,7 @@ static class LessonExamples {
         d.Link(s,i,"");d.Link(i,valid,"");d.Link(valid,loop,"Evet");d.Link(valid,bad,"Hayır");d.Link(bad,e,"");d.Link(loop,p,"Evet");d.Link(p,dec,"");d.Link(dec,loop,"");d.Link(loop,o,"Hayır");d.Link(o,e,"");return d;
     }
     public static string Test(Chart chart,string supplied,string expected){
-        var issues=Engine.Problems(chart);if(issues.Count>0)return "Şemayı kontrol et: "+issues[0].Text;
+        var issues=Engine.Problems(chart).Where(i=>!i.Warning).ToList();if(issues.Count>0)return "Şemayı kontrol et: "+issues[0].Text;
         var engine=new Engine(chart.Copy());var inputs=new Queue<string>(supplied.Length==0?new string[0]:supplied.Replace("\r","").Split('\n'));
         var report=new List<string>();
         try{while(!engine.Finished){

@@ -229,7 +229,8 @@ class Editor:Form {
     void RunChart(bool auto,bool demo){
         if(board.Doc.Boxes.Count==0){MessageBox.Show(this,"Önce bir şekil ekle.","Çalıştır");return;}
         var issues=Engine.Problems(board.Doc);
-        if(issues.Count>0){ShowIssues(issues,auto,demo);return;}
+        // warnings alone do not interrupt F5; they are listed by "Sorunları denetle" and shown with any error
+        if(issues.Any(i=>!i.Warning)){ShowIssues(issues,auto,demo);return;}
         RunNow(auto,demo);
     }
     void RunNow(bool auto,bool demo){
@@ -241,30 +242,32 @@ class Editor:Form {
     // Up-front report: every shape that would stop the run, with the shape
     // selected behind the dialog so "Düzenle" lands on the right box.
     void ShowIssues(List<Engine.Issue> issues,bool auto,bool demo){
+        Action after=null; // runs once this dialog has closed, so the runner or editor does not open on top of it
         using(var d=new Form{Text="Şemayı kontrol et",ClientSize=new Size(560,398),FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,StartPosition=FormStartPosition.CenterParent,Font=Font,BackColor=Color.White}){
             Put(d,Caption(issues.Count==1?"1 sorun bulundu":issues.Count+" sorun bulundu",17,true,Style.Ink),18,14,520,30);
-            Put(d,Caption("Aşağıdaki şekiller çalışmayı durdurur. Satıra çift tıkla, şekil açılır.",12,false,Style.Muted),18,44,520,22);
+            Put(d,Caption("Hatalar çalışmayı durdurur, uyarılar durdurmaz. Satıra çift tıkla, şekil açılır.",12,false,Style.Muted),18,44,520,22);
             var list=new ListBox{BorderStyle=BorderStyle.FixedSingle,Font=Style.Font(13),IntegralHeight=false};
-            foreach(var i in issues)list.Items.Add((i.Box==null?"Şema":Engine.Name(i.Box))+"   —   "+i.Text);
+            foreach(var i in issues)list.Items.Add((i.Warning?"Uyarı · ":"")+(i.Box==null?"Şema":Engine.Name(i.Box))+"   —   "+i.Text);
             Put(d,list,18,70,524,250);
             int index=0;
             Action edit=()=>{
                 if(index<0||index>=issues.Count)return;
                 var box=issues[index].Box;
                 if(box==null){MessageBox.Show(d,"Bu sorun tek bir şekle bağlı değil. Şemayı düzenle.","Şemayı kontrol et");return;}
-                d.DialogResult=DialogResult.OK;d.Close();
-                board.Reveal(box);EditLabel();
+                after=()=>{board.Reveal(box);EditLabel();};
+                d.DialogResult=DialogResult.OK;
             };
             list.SelectedIndexChanged+=(s,e)=>{if(list.SelectedIndex>=0)index=list.SelectedIndex;};
             list.DoubleClick+=(s,e)=>edit();
             var fix=ButtonFor("Şekli düzenle",edit,116,Color.FromArgb(133,239,208),Dark,"Seçili sorunun şeklini aç");
-            var anyway=ButtonFor("Yine de çalıştır",()=>{d.DialogResult=DialogResult.OK;d.Close();RunNow(auto,demo);},128,Light,Style.Ink,"Kuralları atlayıp çalıştır");
-            var close=ButtonFor("Kapat",()=>{d.DialogResult=DialogResult.Cancel;d.Close();},80,Light,Style.Ink,"Kapat");
+            var anyway=ButtonFor("Yine de çalıştır",()=>{after=()=>RunNow(auto,demo);d.DialogResult=DialogResult.OK;},128,Light,Style.Ink,"Kuralları atlayıp çalıştır");
+            var close=ButtonFor("Kapat",()=>{d.DialogResult=DialogResult.Cancel;},80,Light,Style.Ink,"Kapat");
             Put(d,fix,18,332,116,32);Put(d,anyway,142,332,128,32);Put(d,close,462,332,80,32);
             d.AcceptButton=fix;d.CancelButton=close;
             d.Shown+=(s,e)=>{if(list.Items.Count>0)list.SelectedIndex=0;};
             d.ShowDialog(this);
         }
+        if(after!=null)after();
     }
     void Audit(){
         var issues=Engine.Problems(board.Doc);
@@ -533,7 +536,7 @@ class Editor:Form {
     }
     void ExportExe(){
         if(board.Doc.Boxes.Count==0)return;
-        var issues=Engine.Problems(board.Doc);
+        var issues=Engine.Problems(board.Doc).Where(i=>!i.Warning).ToList();
         if(issues.Count>0){MessageBox.Show(this,issues[0].Text,"Önce şemayı düzelt");if(issues[0].Box!=null)board.Reveal(issues[0].Box);return;}
         using(var dialog=new SaveFileDialog{Title="Çalıştırılabilir şema",Filter="Windows uygulaması (*.exe)|*.exe",DefaultExt="exe",FileName=file==null?"Semam":Path.GetFileNameWithoutExtension(file)}){
             if(dialog.ShowDialog(this)!=DialogResult.OK)return;
@@ -607,36 +610,47 @@ class Editor:Form {
     }
 }
 static class Program{
-    static byte[] editorImage;
+    // The editor EXE is ~50 MB: only its last bytes are read at start-up, the whole file only while exporting.
+    static bool canExport;
     public static readonly Icon WindowIcon=LoadIcon();
     static Icon LoadIcon(){using(var stream=typeof(Program).Assembly.GetManifestResourceStream("flowchartmakerots.Icon")){if(stream==null)return SystemIcons.Application;using(var icon=new Icon(stream))return (Icon)icon.Clone();}}
     static readonly byte[] signature=System.Text.Encoding.ASCII.GetBytes("ChartMakerOsman.Chart.1");
     public static void Export(Chart chart,string destination){
-        if(editorImage==null)throw new IOException("Editörü bir klasöre kaydedip tekrar aç ve dışa aktar.");
+        if(!canExport)throw new IOException("Editörü bir klasöre kaydedip tekrar aç ve dışa aktar.");
         if(String.Equals(Path.GetFullPath(destination),Application.ExecutablePath,StringComparison.OrdinalIgnoreCase))
             throw new IOException("Şema için editörden farklı bir dosya adı seç.");
         var data=chart.ToBytes();
         using(var test=new MemoryStream(data))Chart.Read(test);
         Chart.Atomic(destination,stream=>{
-            stream.Write(editorImage,0,editorImage.Length);stream.Write(data,0,data.Length);
+            using(var editor=File.OpenRead(Application.ExecutablePath))editor.CopyTo(stream);
+            stream.Write(data,0,data.Length);
             var length=BitConverter.GetBytes(data.Length);stream.Write(length,0,length.Length);stream.Write(signature,0,signature.Length);
         });
     }
-    public static Chart ReadEmbedded(byte[] image){
-        int end=image.Length-signature.Length;
+    public static Chart ReadEmbedded(byte[] image){using(var stream=new MemoryStream(image,false))return ReadEmbedded(stream);}
+    // Layout written by Export: editor EXE, chart XML, 4-byte length, signature.
+    public static Chart ReadEmbedded(Stream file){
+        long end=file.Length-signature.Length;
         if(end<4)return null;
-        for(int i=0;i<signature.Length;i++)if(image[end+i]!=signature[i])return null;
-        int size=BitConverter.ToInt32(image,end-4);
+        var tail=new byte[4+signature.Length];
+        file.Seek(end-4,SeekOrigin.Begin);ReadExactly(file,tail);
+        for(int i=0;i<signature.Length;i++)if(tail[4+i]!=signature[i])return null;
+        int size=BitConverter.ToInt32(tail,0);
         if(size<=0 || size>end-4)throw new InvalidDataException("Gömülü şema okunamadı.");
-        using(var stream=new MemoryStream(image,end-4-size,size,false))return Chart.Read(stream);
+        var data=new byte[size];
+        file.Seek(end-4-size,SeekOrigin.Begin);ReadExactly(file,data);
+        using(var stream=new MemoryStream(data,false))return Chart.Read(stream);
+    }
+    static void ReadExactly(Stream s,byte[] buffer){
+        int done=0;while(done<buffer.Length){int n=s.Read(buffer,done,buffer.Length-done);if(n<=0)throw new InvalidDataException("Gömülü şema okunamadı.");done+=n;}
     }
     [STAThread] static void Main(string[] args){
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         try{
-            byte[] image=File.ReadAllBytes(Application.ExecutablePath);
-            Chart chart=ReadEmbedded(image);
+            Chart chart;
+            using(var self=File.OpenRead(Application.ExecutablePath))chart=ReadEmbedded(self);
             if(chart!=null){Application.Run(new Runner(chart,true,false,true));return;}
-            editorImage=image;
+            canExport=true;
         }catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
         catch(Exception ex){MessageBox.Show(ex.Message,"flowchartmakerots");return;}
         Application.Run(new Editor(args.Length==1?args[0]:null));
