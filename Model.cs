@@ -121,12 +121,12 @@ public class Chart {
         Box s1 = d.Add(Shape.Process, 0, 224, "Sayacı başlat");
         Box t = d.Add(Shape.Process, 0, 336, "Toplamı artır");
         Box inc = d.Add(Shape.Process, 0, 448, "Sayacı artır");
-        Box c = d.Add(Shape.Decision, 0, 580, "Sayac 5'ten küçük mü?");
+        Box c = d.Add(Shape.Decision, 0, 580, "Sayaç 5 veya küçük mü?");
         Box z = d.Add(Shape.Display, -180, 724, "Sonucu yaz");
         Box e = d.Add(Shape.End, -180, 842, Style.Bilingual(Shape.End));
         z0.Rule = "toplam = 0"; s1.Rule = "sayac = 1";
         t.Rule = "toplam = toplam + sayac"; inc.Rule = "sayac = sayac + 1";
-        c.Rule = "sayac < 5";
+        c.Rule = "sayac <= 5"; // 1+2+3+4+5 = 15
         z.Rule = "Toplam = {toplam}";
         d.Link(a, z0, ""); d.Link(z0, s1, ""); d.Link(s1, t, ""); d.Link(t, inc, ""); d.Link(inc, c, "");
         d.Link(c, z, "Hayır"); d.Link(z, e, "");
@@ -141,11 +141,12 @@ public class Chart {
         Box k = d.Add(Shape.Decision, 0, 250, "Tutar 1000'den küçük mü?");
         Box y = d.Add(Shape.Process, -170, 392, "Onaya gönder");
         Box n = d.Add(Shape.Process, 170, 392, "Yönetici onayı");
-        Box z = d.Add(Shape.End, 0, 512, Style.Bilingual(Shape.End));
-        f.Rule = "tutar"; k.Rule = "tutar < 1000";
+        Box o = d.Add(Shape.Display, 0, 512, "Sonucu göster");
+        Box z = d.Add(Shape.End, 0, 626, Style.Bilingual(Shape.End));
+        f.Rule = "tutar"; k.Rule = "tutar < 1000"; o.Rule = "Sonuç = {sonuc}";
         y.Rule = "sonuc = tutar * 0,18"; n.Rule = "sonuc = tutar * 0,08";
         d.Link(a, f, ""); d.Link(f, k, ""); d.Link(k, y, "Evet"); d.Link(k, n, "Hayır");
-        d.Link(y, z, ""); d.Link(n, z, "");
+        d.Link(y, o, ""); d.Link(n, o, ""); d.Link(o, z, "");
         return d;
     }
 

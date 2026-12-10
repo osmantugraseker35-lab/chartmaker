@@ -67,7 +67,7 @@ class Runner:Form {
         catch(Exception ex){Fail(ex);}
     }
     void Toggle(){if(failed || engine==null || engine.Finished)return;if(IsDelay){bool resume=!elapsed.IsRunning;elapsed.Stop();waiting=false;automatic=resume;}else automatic=!automatic;RefreshPanel();}
-    void Submit(){decimal n;if(!Engine.ReadsText(engine.Current) && (!Engine.ReadNumber(input.Text,out n) || (engine.Current.ActionId=="integer" && decimal.Truncate(n)!=n))){status.Text=engine.Current.ActionId=="integer"?"Geçerli bir tam sayı gir.":"Geçerli bir sayı gir.";input.SelectAll();input.Focus();return;}Advance(input.Text);}
+    void Submit(){double n;bool flag;if(engine.ReadsBoolean){if(!Engine.ReadBoolean(input.Text,out flag)){status.Text="true ya da false gir.";input.SelectAll();input.Focus();return;}Advance(input.Text);return;}if(!Engine.ReadsText(engine.Current) && (!Engine.ReadNumber(input.Text,out n) || (engine.Current.ActionId=="integer" && Math.Truncate(n)!=n))){status.Text=engine.Current.ActionId=="integer"?"Geçerli bir tam sayı gir.":"Geçerli bir sayı gir.";input.SelectAll();input.Focus();return;}Advance(input.Text);}
     void Advance(string value){
         if(failed || engine==null || engine.Finished)return;
         if(engine.Input && value==null){RefreshPanel();return;}
@@ -92,7 +92,7 @@ class Runner:Form {
         heading.Text=running?"GÜNCEL ADIM · "+(engine.Steps+1):"GÜNCEL ADIM";
         play.Text=automatic?"Duraklat":"Devam et";play.Enabled=running;step.Enabled=running && !ask;
         output.Text=engine.LatestOutput.Length==0?"—":engine.LatestOutput;
-        variables.Text=engine.Variables.Count==0?"—":String.Join("   ·   ",engine.Variables.Select(v=>v.Key+" = "+Engine.Number(v.Value)));
+        variables.Text=engine.Variables.Count+engine.TextValues.Count==0?"—":String.Join("   ·   ",engine.Variables.Select(v=>v.Key+" = "+engine.Show(v.Key,v.Value)).Concat(engine.TextValues.Select(v=>v.Key+" = \""+v.Value+"\"")));
         status.Text=running?engine.Current.Label:"Tamamlandı · "+engine.Steps+" adım";
         if(ask && engine.Current.Kind==Shape.Window && windowStep!=engine.Steps && (automatic || breakpointStep!=engine.Steps)){windowStep=engine.Steps;string answer;try{answer=LessonExamples.WindowInput(this,engine.Current);}catch(Exception ex){Fail(ex);return;}if(answer==null){Close();return;}input.Text=answer;Submit();return;}
         if(ask){input.Focus();if(demo){input.Text="8";input.SelectAll();}}

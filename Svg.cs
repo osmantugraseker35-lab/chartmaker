@@ -40,7 +40,7 @@ static class Svg {
                 return "<polygon points=\"" + Points(r, 0, 0, 1, 0, 1, .74f, .5f, 1, 0, .74f) + "\"";
             case Shape.Note: {
                 float f = Math.Min(18, h * .28f);
-                return "<polygon points=\"" + Points(r, 0, 0, 1, 0, 1, .24f, .5f, 1, 0, 1) + "\"";
+                return "<polygon points=\"" + N(x) + "," + N(y) + " " + N(x + w - f) + "," + N(y) + " " + N(x + w) + "," + N(y + f) + " " + N(x + w) + "," + N(y + h) + " " + N(x) + "," + N(y + h) + "\"";
             }
             case Shape.Connector:
                 return "<ellipse cx=\"" + N(x + w / 2) + "\" cy=\"" + N(y + h / 2) + "\" rx=\"" + N(w / 2) + "\" ry=\"" + N(h / 2) + "\"";
@@ -138,6 +138,11 @@ static class Svg {
                 sb.Append("<path d=\"M").Append(N(b.Bounds().X + pad)).Append(',').Append(N(b.Bounds().Y)).Append(" L").Append(N(b.Bounds().X + pad)).Append(',').Append(N(b.Bounds().Bottom))
                   .Append(" M").Append(N(b.Bounds().Right - pad)).Append(',').Append(N(b.Bounds().Y)).Append(" L").Append(N(b.Bounds().Right - pad)).Append(',').Append(N(b.Bounds().Bottom))
                   .Append("\" stroke=\"").Append(Hex(line)).Append("\" stroke-width=\"1.6\" fill=\"none\"/>\n");
+            }
+            if (b.Kind == Shape.Note) {
+                var nb = b.Bounds(); float f = Math.Min(18, nb.Height * .28f);
+                sb.Append("<path d=\"M").Append(N(nb.Right - f)).Append(',').Append(N(nb.Y)).Append(" L").Append(N(nb.Right - f)).Append(',').Append(N(nb.Y + f))
+                  .Append(" L").Append(N(nb.Right)).Append(',').Append(N(nb.Y + f)).Append("\" stroke=\"").Append(Hex(line)).Append("\" stroke-width=\"1.6\" fill=\"none\"/>\n");
             }
             if (b.Kind == Shape.Window) {
                 float y = b.Bounds().Y + Math.Min(b.Bounds().Height * .22f,14);

@@ -46,9 +46,27 @@ static class Arrange {
         foreach (var b in doc.Boxes) depth[b.Id] = 0;
         var roots = doc.Boxes.Where(b => !doc.Edges.Any(e => e.To == b.Id)).ToList();
         if (roots.Count == 0) roots.Add(doc.Boxes.OrderBy(b => b.Y).First());
+        // Arrows that go back up a loop are left out, otherwise every shape in a loop is pushed to the bottom.
+        var back = new HashSet<Edge>(); var state = new Dictionary<string, int>();
+        var outs = doc.Boxes.ToDictionary(b => b.Id, b => new List<Edge>());
+        foreach (var e in doc.Edges) if (outs.ContainsKey(e.From)) outs[e.From].Add(e);
+        foreach (var r in roots.Concat(doc.Boxes)) {
+            if (state.ContainsKey(r.Id)) continue;
+            var stack = new Stack<KeyValuePair<string, int>>(); stack.Push(new KeyValuePair<string, int>(r.Id, 0)); state[r.Id] = 1;
+            while (stack.Count > 0) {
+                var top = stack.Pop(); var list = outs[top.Key];
+                if (top.Value >= list.Count) { state[top.Key] = 2; continue; }
+                stack.Push(new KeyValuePair<string, int>(top.Key, top.Value + 1));
+                var e = list[top.Value]; if (!outs.ContainsKey(e.To)) continue;
+                int st; state.TryGetValue(e.To, out st);
+                if (st == 1) back.Add(e);
+                else if (st == 0) { state[e.To] = 1; stack.Push(new KeyValuePair<string, int>(e.To, 0)); }
+            }
+        }
         for (int pass = 0; pass < doc.Boxes.Count + 1; pass++) {
             bool changed = false;
             foreach (var e in doc.Edges) {
+                if (back.Contains(e)) continue;
                 if (!depth.ContainsKey(e.From) || !depth.ContainsKey(e.To)) continue;
                 int want = depth[e.From] + 1;
                 if (depth[e.To] < want && want <= doc.Boxes.Count) { depth[e.To] = want; changed = true; }
