@@ -1,0 +1,1033 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
+
+namespace Akis {
+// Import and export of .json, .drawio (diagrams.net) and .fprg (Flowgorithm).
+// The native format stays .akis; everything here converts to and from Chart.
+static class Formats {
+    public const string OpenFilter = "Tüm şemalar (*.akis;*.json;*.drawio;*.fprg)|*.akis;*.json;*.drawio;*.fprg|Akış şeması (*.akis)|*.akis|JSON (*.json)|*.json|draw.io (*.drawio)|*.drawio|Flowgorithm (*.fprg)|*.fprg";
+    const long MaxFile = 32L * 1024 * 1024;
+
+    public static bool IsNative(string file) { return string.Equals(Path.GetExtension(file), ".akis", StringComparison.OrdinalIgnoreCase); }
+
+    public static Chart Load(string file) {
+        string ext = Path.GetExtension(file).ToLowerInvariant();
+        if (ext != ".json" && ext != ".drawio" && ext != ".fprg" && ext != ".xml") return Chart.Open(file);
+        if (new FileInfo(file).Length > MaxFile) throw new InvalidDataException("Dosya çok büyük (en fazla 32 MB).");
+        using (var stream = File.OpenRead(file)) {
+            Chart chart;
+            if (ext == ".json") chart = ReadJson(stream);
+            else if (ext == ".fprg") chart = ReadFprg(stream);
+            else chart = ReadDrawio(stream);
+            Clean(chart);
+            chart.Validate();
+            return chart;
+        }
+    }
+    // Characters XML cannot hold (e.g. \u0001 inside a JSON string) would make the next .akis/.svg save fail.
+    static string Strip(string s) {
+        if (string.IsNullOrEmpty(s)) return s;
+        var sb = new StringBuilder(s.Length);
+        for (int i = 0; i < s.Length; i++) {
+            char c = s[i];
+            if (char.IsHighSurrogate(c) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1])) { sb.Append(c).Append(s[++i]); continue; }
+            if (char.IsSurrogate(c) || c == '\uFFFE' || c == '\uFFFF' || (c < 0x20 && c != '\t' && c != '\n' && c != '\r')) continue;
+            sb.Append(c);
+        }
+        return sb.ToString();
+    }
+    static void Clean(Chart c) {
+        foreach (var b in c.Boxes) { b.Id = Strip(b.Id); b.Label = Strip(b.Label); b.Rule = Strip(b.Rule); b.ActionId = Strip(b.ActionId); b.Settings = Strip(b.Settings); b.Picture = Strip(b.Picture); }
+        foreach (var e in c.Edges) { e.From = Strip(e.From); e.To = Strip(e.To); e.Label = Strip(e.Label); }
+    }
+
+    // ext: ".json", ".drawio" or ".fprg".
+    public static void Save(Chart chart, string file) {
+        string ext = Path.GetExtension(file).ToLowerInvariant();
+        if (ext == ".json") Chart.Atomic(file, s => WriteJson(chart, s));
+        else if (ext == ".drawio") Chart.Atomic(file, s => WriteDrawio(chart, s));
+        else if (ext == ".fprg") { var doc = FprgDocument(chart); Chart.Atomic(file, s => WriteXml(doc, s)); }
+        else chart.Save(file);
+    }
+
+    static readonly XmlReaderSettings SafeXml = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 64000000 };
+    static InvalidDataException Bad(string what) { return new InvalidDataException(what); }
+    static string F(float v) { return v.ToString("0.##", CultureInfo.InvariantCulture); }
+    static void WriteXml(XDocument doc, Stream s) {
+        var set = new XmlWriterSettings { Indent = true, Encoding = new UTF8Encoding(false) };
+        using (var w = XmlWriter.Create(s, set)) doc.Save(w);
+    }
+    static XDocument LoadXml(Stream s, string what) {
+        string text;
+        using (var rd = new StreamReader(s, new UTF8Encoding(false), true)) text = rd.ReadToEnd();
+        try { using (var r = XmlReader.Create(new StringReader(text), SafeXml)) return XDocument.Load(r); }
+        catch (XmlException) { }
+        // Old Flowgorithm versions wrote "i <= n" and bare & inside attributes, and some files start with a blank line.
+        try { using (var r = XmlReader.Create(new StringReader(FixAttributes(text.TrimStart('\uFEFF', ' ', '\t', '\r', '\n'))), SafeXml)) return XDocument.Load(r); }
+        catch (XmlException) { throw Bad("Bu dosya geçerli bir " + what + " dosyası değil ya da bozuk."); }
+    }
+    static string FixAttributes(string xml) {
+        return Regex.Replace(xml, "=\"([^\"]*)\"", m => "=\"" + Regex.Replace(m.Groups[1].Value.Replace("<", "&lt;"), "&(?!(?:amp|lt|gt|quot|apos|#\\d+|#x[0-9a-fA-F]+);)", "&amp;") + "\"", RegexOptions.Singleline);
+    }
+
+    // ------------------------------------------------------------------ JSON
+    public static void WriteJson(Chart c, Stream s) {
+        var opt = new JsonWriterOptions { Indented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+        using (var w = new Utf8JsonWriter(s, opt)) {
+            w.WriteStartObject();
+            w.WriteString("format", "flowchartmakerots");
+            w.WriteNumber("version", 1);
+            if (c.OrthogonalArrows.HasValue) w.WriteBoolean("orthogonalArrows", c.OrthogonalArrows.Value);
+            w.WriteStartArray("boxes");
+            foreach (var b in c.Boxes) {
+                w.WriteStartObject();
+                w.WriteString("id", b.Id);
+                w.WriteString("kind", b.Kind.ToString());
+                w.WriteNumber("x", b.X); w.WriteNumber("y", b.Y);
+                w.WriteNumber("w", b.W); w.WriteNumber("h", b.H);
+                w.WriteString("label", b.Label ?? "");
+                w.WriteString("rule", b.Rule ?? "");
+                w.WriteNumber("delaySeconds", b.DelaySeconds);
+                w.WriteBoolean("dataOutput", b.DataOutput);
+                w.WriteString("actionId", b.ActionId ?? "");
+                w.WriteString("settings", b.Settings ?? "");
+                if (!string.IsNullOrEmpty(b.Picture)) w.WriteString("picture", b.Picture);
+                w.WriteBoolean("breakpoint", b.Breakpoint);
+                w.WriteBoolean("whiteFill", b.WhiteFill);
+                w.WriteNumber("fill", b.Fill); w.WriteNumber("stroke", b.Stroke);
+                w.WriteNumber("fontSize", b.FontSize);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+            w.WriteStartArray("edges");
+            foreach (var e in c.Edges) {
+                w.WriteStartObject();
+                w.WriteString("from", e.From); w.WriteString("to", e.To);
+                w.WriteString("label", e.Label ?? "");
+                w.WriteBoolean("ortho", e.Ortho);
+                w.WriteNumber("stroke", e.Stroke); w.WriteNumber("width", e.Width);
+                w.WriteBoolean("dashed", e.Dashed);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+            w.WriteEndObject();
+        }
+    }
+
+    static JsonElement? Prop(JsonElement o, params string[] names) {
+        if (o.ValueKind != JsonValueKind.Object) return null;
+        foreach (var n in names)
+            foreach (var p in o.EnumerateObject())
+                if (string.Equals(p.Name, n, StringComparison.OrdinalIgnoreCase)) return p.Value;
+        return null;
+    }
+    static string JStr(JsonElement o, string d, params string[] names) {
+        var v = Prop(o, names); if (v == null) return d;
+        if (v.Value.ValueKind == JsonValueKind.String) return v.Value.GetString() ?? d;
+        if (v.Value.ValueKind == JsonValueKind.Number) return v.Value.GetRawText();
+        return d;
+    }
+    static double JNum(JsonElement o, double d, params string[] names) {
+        var v = Prop(o, names); if (v == null) return d;
+        double r;
+        if (v.Value.ValueKind == JsonValueKind.Number && v.Value.TryGetDouble(out r) && !double.IsNaN(r) && !double.IsInfinity(r)) return r;
+        if (v.Value.ValueKind == JsonValueKind.String && double.TryParse(v.Value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out r)) return r;
+        return d;
+    }
+    static bool JBool(JsonElement o, bool d, params string[] names) {
+        var v = Prop(o, names); if (v == null) return d;
+        if (v.Value.ValueKind == JsonValueKind.True) return true;
+        if (v.Value.ValueKind == JsonValueKind.False) return false;
+        return d;
+    }
+
+    public static Chart ReadJson(Stream s) {
+        JsonDocument doc;
+        try { doc = JsonDocument.Parse(s, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip, MaxDepth = 64 }); }
+        catch (JsonException) { throw Bad("Bu dosya geçerli bir JSON dosyası değil ya da bozuk."); }
+        using (doc) {
+            var root = doc.RootElement;
+            var boxes = Prop(root, "boxes", "nodes", "shapes");
+            var edges = Prop(root, "edges", "links", "connections", "arrows");
+            if (boxes == null || boxes.Value.ValueKind != JsonValueKind.Array) throw Bad("JSON içinde \"boxes\" listesi yok.");
+            var c = new Chart(); bool placed = false;
+            var ob = Prop(root, "orthogonalArrows");
+            if (ob != null && (ob.Value.ValueKind == JsonValueKind.True || ob.Value.ValueKind == JsonValueKind.False)) c.OrthogonalArrows = ob.Value.GetBoolean();
+            foreach (var item in boxes.Value.EnumerateArray()) {
+                var b = new Box();
+                string id = JStr(item, "", "id"); if (id.Length > 0) b.Id = id;
+                string kind = JStr(item, "Process", "kind", "type", "shape");
+                Shape k;
+                int number;
+                if (int.TryParse(kind, NumberStyles.Integer, CultureInfo.InvariantCulture, out number)) { if (!Enum.IsDefined(typeof(Shape), number)) throw Bad("Bilinmeyen şekil türü: " + kind); k = (Shape)number; }
+                else if (!Enum.TryParse(kind, true, out k) || !Enum.IsDefined(typeof(Shape), k)) { if (!KindAlias(kind, out k)) throw Bad("Bilinmeyen şekil türü: " + kind); }
+                b.Kind = k;
+                b.X = (float)JNum(item, 0, "x"); b.Y = (float)JNum(item, 0, "y");
+                if (item.ValueKind == JsonValueKind.Object && (item.TryGetProperty("x", out _) || item.TryGetProperty("y", out _))) placed = true;
+                b.W = (float)JNum(item, 0, "w", "width"); b.H = (float)JNum(item, 0, "h", "height");
+                b.Label = JStr(item, "", "label", "text", "name"); b.Rule = JStr(item, "", "rule");
+                double delay = JNum(item, 1, "delaySeconds", "delay");
+                if (delay < 0 || delay > 86400) throw Bad("Bekleme süresi 0–86400 saniye arasında olmalı.");
+                b.DelaySeconds = (decimal)delay;
+                b.DataOutput = JBool(item, false, "dataOutput"); b.ActionId = JStr(item, "", "actionId");
+                b.Settings = JStr(item, "", "settings"); b.Picture = JStr(item, "", "picture");
+                b.Breakpoint = JBool(item, false, "breakpoint"); b.WhiteFill = JBool(item, false, "whiteFill");
+                b.Fill = (int)JNum(item, -1, "fill"); b.Stroke = (int)JNum(item, -1, "stroke");
+                b.FontSize = (float)JNum(item, 0, "fontSize");
+                c.Boxes.Add(b);
+            }
+            if (edges != null && edges.Value.ValueKind == JsonValueKind.Array)
+                foreach (var item in edges.Value.EnumerateArray()) {
+                    var e = new Edge { From = JStr(item, null, "from", "source"), To = JStr(item, null, "to", "target"), Label = JStr(item, "", "label", "text") };
+                    e.Label = BranchLabel(e.Label);
+                    e.Ortho = JBool(item, false, "ortho"); e.Stroke = (int)JNum(item, -1, "stroke");
+                    e.Width = (float)JNum(item, 0, "width"); e.Dashed = JBool(item, false, "dashed");
+                    c.Edges.Add(e);
+                }
+            // flowchart JSON written by other tools has no coordinates: lay it out instead of stacking every shape at 0,0
+            if (!placed && c.Boxes.Count > 1) { Arrange.Auto(c); c.OrthogonalArrows = true; }
+            return c;
+        }
+    }
+
+    // Names other flowchart tools use for shapes (Mermaid, flowchart.js, plain JSON editors).
+    static bool KindAlias(string name, out Shape k) {
+        switch ((name ?? "").Trim().ToLowerInvariant().Replace("-", "").Replace("_", "").Replace(" ", "")) {
+            case "rect": case "rectangle": case "box": case "step": case "action": case "task": case "operation": case "square": case "roundrect": case "rounded": k = Shape.Process; return true;
+            case "diamond": case "rhombus": case "condition": case "if": case "gateway": case "choice": k = Shape.Decision; return true;
+            case "terminal": case "oval": case "ellipse": case "stadium": case "pill": case "terminator": k = Shape.Terminal; return true;
+            case "begin": k = Shape.Start; return true;
+            case "stop": case "finish": k = Shape.End; return true;
+            case "parallelogram": case "io": case "inputoutput": case "input": case "output": k = Shape.Data; return true;
+            case "doc": case "file": k = Shape.Document; return true;
+            case "db": case "cylinder": case "storage": case "datastore": k = Shape.Database; return true;
+            case "predefinedprocess": case "subroutine": case "call": k = Shape.Subprocess; return true;
+            case "hexagon": case "prepare": k = Shape.Preparation; return true;
+            case "circle": case "junction": case "onpage": k = Shape.Connector; return true;
+            case "comment": case "annotation": case "text": k = Shape.Note; return true;
+            case "wait": case "timer": k = Shape.Delay; return true;
+        }
+        k = Shape.Process; return false;
+    }
+    // Branch labels from other tools: 是/否, yes/no, true/false, y/n become the Evet/Hayır the engine looks for.
+    static string BranchLabel(string label) {
+        switch ((label ?? "").Trim().ToLowerInvariant()) {
+            case "是": case "yes": case "y": case "true": case "doğru": case "dogru": case "ja": case "oui": case "sí": case "si": return "Evet";
+            case "否": case "no": case "n": case "false": case "yanlış": case "yanlis": case "nein": case "non": return "Hayır";
+        }
+        return label;
+    }
+
+    // --------------------------------------------------------------- draw.io
+    static string DrawioShape(Shape k) {
+        switch (k) {
+            case Shape.Terminal: case Shape.Start: case Shape.End: return "rounded=1;arcSize=50;";
+            case Shape.Decision: return "rhombus;";
+            case Shape.Data: return "shape=parallelogram;perimeter=parallelogramPerimeter;";
+            case Shape.ManualInput: return "shape=manualInput;";
+            case Shape.Display: return "shape=display;";
+            case Shape.Document: return "shape=document;";
+            case Shape.Database: return "shape=cylinder3;";
+            case Shape.Preparation: case Shape.Loop: return "shape=hexagon;perimeter=hexagonPerimeter2;";
+            case Shape.Subprocess: case Shape.Function: return "shape=process;";
+            case Shape.Delay: return "shape=delay;";
+            case Shape.Connector: return "ellipse;";
+            case Shape.ManualWork: return "shape=trapezoid;perimeter=trapezoidPerimeter;flipV=1;";
+            case Shape.OffPage: return "shape=offPageConnector;";
+            case Shape.Note: return "shape=note;size=18;";
+            default: return "rounded=0;";
+        }
+    }
+    static string Hex(int argb) { return "#" + ((argb >> 16) & 255).ToString("X2") + ((argb >> 8) & 255).ToString("X2") + (argb & 255).ToString("X2"); }
+
+    public static void WriteDrawio(Chart c, Stream s) {
+        var root = new XElement("root", new XElement("mxCell", new XAttribute("id", "0")), new XElement("mxCell", new XAttribute("id", "1"), new XAttribute("parent", "0")));
+        foreach (var b in c.Boxes) {
+            int k = (int)b.Kind; var r = b.Bounds();
+            int fill = (b.Fill != -1 || b.WhiteFill) ? b.Fill : Style.Fill[k].ToArgb();
+            int line = b.Stroke != -1 ? b.Stroke : Style.Line[k].ToArgb();
+            string style = DrawioShape(b.Kind) + "whiteSpace=wrap;html=0;fillColor=" + Hex(fill) + ";strokeColor=" + Hex(line) + ";fontColor=#1D2837;" + (b.FontSize > 0 ? "fontSize=" + F(b.FontSize) + ";" : "");
+            var cell = new XElement("mxCell", new XAttribute("style", style), new XAttribute("vertex", "1"), new XAttribute("parent", "1"),
+                new XElement("mxGeometry", new XAttribute("x", F(r.X)), new XAttribute("y", F(r.Y)), new XAttribute("width", F(r.Width)), new XAttribute("height", F(r.Height)), new XAttribute("as", "geometry")));
+            var obj = new XElement("object", new XAttribute("label", b.Label ?? ""), new XAttribute("id", b.Id), new XAttribute("akisKind", b.Kind.ToString()));
+            if (!string.IsNullOrEmpty(b.Rule)) obj.Add(new XAttribute("akisRule", b.Rule));
+            if (!string.IsNullOrEmpty(b.ActionId)) obj.Add(new XAttribute("akisAction", b.ActionId));
+            if (!string.IsNullOrEmpty(b.Settings)) obj.Add(new XAttribute("akisSettings", b.Settings));
+            if (b.Kind == Shape.Delay) obj.Add(new XAttribute("akisDelay", b.DelaySeconds.ToString(CultureInfo.InvariantCulture)));
+            if (b.DataOutput) obj.Add(new XAttribute("akisOutput", "1"));
+            if (b.Breakpoint) obj.Add(new XAttribute("akisBreakpoint", "1"));
+            obj.Add(cell); root.Add(obj);
+        }
+        int n = 0;
+        foreach (var e in c.Edges) {
+            string style = "html=0;endArrow=block;endFill=1;" + (e.Ortho || c.OrthogonalArrows == true ? "edgeStyle=orthogonalEdgeStyle;rounded=0;" : "")
+                + (e.Stroke != -1 ? "strokeColor=" + Hex(e.Stroke) + ";" : "") + (e.Width > 0 ? "strokeWidth=" + F(e.Width) + ";" : "") + (e.Dashed ? "dashed=1;" : "");
+            root.Add(new XElement("mxCell", new XAttribute("id", "e" + (++n)), new XAttribute("value", e.Label ?? ""), new XAttribute("style", style),
+                new XAttribute("edge", "1"), new XAttribute("parent", "1"), new XAttribute("source", e.From), new XAttribute("target", e.To),
+                new XElement("mxGeometry", new XAttribute("relative", "1"), new XAttribute("as", "geometry"))));
+        }
+        var model = new XElement("mxGraphModel", new XAttribute("dx", "1200"), new XAttribute("dy", "800"), new XAttribute("grid", "1"), new XAttribute("gridSize", "10"),
+            new XAttribute("guides", "1"), new XAttribute("tooltips", "1"), new XAttribute("connect", "1"), new XAttribute("arrows", "1"), new XAttribute("fold", "1"),
+            new XAttribute("page", "0"), new XAttribute("math", "0"), new XAttribute("shadow", "0"), root);
+        var doc = new XDocument(new XElement("mxfile", new XAttribute("host", "flowchartmakerots"), new XElement("diagram", new XAttribute("id", "akis1"), new XAttribute("name", "Sayfa-1"), model)));
+        WriteXml(doc, s);
+    }
+
+    class Cell {
+        public string Id, Value, Style, Parent, Source, Target;
+        public bool Vertex, Edge;
+        public XElement Geom, Wrap;
+        public string Attr(string name) { var a = Wrap == null ? null : Wrap.Attribute(name); return a == null ? null : a.Value; }
+    }
+    static Dictionary<string, string> ParseStyle(string style) {
+        var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var part in (style ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)) {
+            int i = part.IndexOf('=');
+            string key = (i < 0 ? part : part.Substring(0, i)).Trim(), val = i < 0 ? "" : part.Substring(i + 1).Trim();
+            if (key.Length > 0) d[key] = val;
+        }
+        return d;
+    }
+    static float Num(XElement e, string name) {
+        var a = e == null ? null : e.Attribute(name); float v;
+        return a != null && float.TryParse(a.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out v) && !float.IsNaN(v) && !float.IsInfinity(v) ? v : 0;
+    }
+    static string PlainText(string v, bool html) {
+        if (v == null) return "";
+        if (html) {
+            v = Regex.Replace(v, @"<\s*(br|/p|/div|/li|/h\d)\s*/?>", "\n", RegexOptions.IgnoreCase);
+            v = Regex.Replace(v, "<[^>]+>", "");
+            v = WebUtility.HtmlDecode(v);
+        }
+        return v.Replace("\r", "").Trim('\n', ' ');
+    }
+    static Shape GuessKind(Dictionary<string, string> st, float w, float h) {
+        string shape; st.TryGetValue("shape", out shape); shape = (shape ?? "").ToLowerInvariant();
+        if (st.ContainsKey("rhombus") || shape == "rhombus" || shape.Contains("decision")) return Shape.Decision;
+        if (shape.Contains("parallelogram") || shape == "data") return Shape.Data;
+        if (shape.Contains("manualinput")) return Shape.ManualInput;
+        if (shape.Contains("display")) return Shape.Display;
+        if (shape.Contains("document")) return Shape.Document;
+        if (shape.Contains("cylinder") || shape.Contains("datastore")) return Shape.Database;
+        if (shape.Contains("hexagon") || shape.Contains("preparation")) return Shape.Preparation;
+        if (shape.Contains("delay")) return Shape.Delay;
+        if (shape.Contains("offpage")) return Shape.OffPage;
+        if (shape.Contains("trapezoid") || shape.Contains("manualoperation")) return Shape.ManualWork;
+        if (shape == "note" || st.ContainsKey("text")) return Shape.Note;
+        if (shape == "process" || shape.Contains("predefined")) return Shape.Subprocess;
+        if (st.ContainsKey("ellipse") || shape == "ellipse" || shape.Contains("terminator") || shape == "start") return w > h * 1.3f ? Shape.Terminal : Shape.Connector;
+        string rounded, arc; st.TryGetValue("rounded", out rounded); st.TryGetValue("arcSize", out arc);
+        if (rounded == "1" && arc != null && arc.Trim() == "50") return Shape.Terminal;
+        return Shape.Process;
+    }
+    static int ColorArgb(Dictionary<string, string> st, string key) {
+        string v; if (!st.TryGetValue(key, out v)) return -1;
+        var m = Regex.Match(v ?? "", @"^#([0-9a-fA-F]{6})$");
+        return m.Success ? (int)(0xFF000000u | Convert.ToUInt32(m.Groups[1].Value, 16)) : -1;
+    }
+
+    static XElement DecodeDiagram(string text) {
+        try {
+            byte[] raw = Convert.FromBase64String(text.Trim());
+            using (var input = new MemoryStream(raw))
+            using (var inflate = new DeflateStream(input, CompressionMode.Decompress))
+            using (var output = new MemoryStream()) {
+                var buffer = new byte[16384]; int read;
+                while ((read = inflate.Read(buffer, 0, buffer.Length)) > 0) {
+                    output.Write(buffer, 0, read);
+                    if (output.Length > 64L * 1024 * 1024) throw Bad("Sıkıştırılmış çizim çok büyük.");
+                }
+                string xml = Uri.UnescapeDataString(Encoding.UTF8.GetString(output.ToArray()));
+                using (var r = XmlReader.Create(new StringReader(xml), SafeXml)) return XDocument.Load(r).Root;
+            }
+        } catch (FormatException) { throw Bad("draw.io çizimi okunamadı (sıkıştırılmış veri bozuk)."); }
+        catch (InvalidDataException) { throw; }
+        catch (XmlException) { throw Bad("draw.io çizimi okunamadı (sıkıştırılmış veri bozuk)."); }
+    }
+
+    public static Chart ReadDrawio(Stream s) {
+        var doc = LoadXml(s, "draw.io");
+        XElement model = doc.Descendants("mxGraphModel").FirstOrDefault();
+        if (model == null) {
+            var d = doc.Descendants("diagram").FirstOrDefault();
+            if (d != null && !string.IsNullOrWhiteSpace(d.Value)) model = DecodeDiagram(d.Value);
+            if (model != null && model.Name.LocalName != "mxGraphModel") model = model.Descendants("mxGraphModel").FirstOrDefault();
+        }
+        var rootEl = model == null ? null : model.Element("root");
+        if (rootEl == null) throw Bad("Bu dosyada draw.io çizimi bulunamadı.");
+
+        var cells = new List<Cell>();
+        foreach (var e in rootEl.Elements()) {
+            XElement wrap = null, cell = e;
+            string n = e.Name.LocalName;
+            if (n == "object" || n == "UserObject") { wrap = e; cell = e.Element("mxCell"); if (cell == null) continue; }
+            else if (n != "mxCell") continue;
+            var c = new Cell { Wrap = wrap, Geom = cell.Element("mxGeometry") };
+            c.Id = (wrap != null ? (string)wrap.Attribute("id") : null) ?? (string)cell.Attribute("id");
+            c.Value = (wrap != null ? (string)wrap.Attribute("label") : null) ?? (string)cell.Attribute("value") ?? "";
+            c.Style = (string)cell.Attribute("style") ?? "";
+            c.Parent = (string)cell.Attribute("parent"); c.Source = (string)cell.Attribute("source"); c.Target = (string)cell.Attribute("target");
+            c.Vertex = (string)cell.Attribute("vertex") == "1"; c.Edge = (string)cell.Attribute("edge") == "1";
+            if (!string.IsNullOrEmpty(c.Id)) cells.Add(c);
+        }
+        var byId = new Dictionary<string, Cell>();
+        foreach (var c in cells) if (!byId.ContainsKey(c.Id)) byId[c.Id] = c;
+
+        var chart = new Chart();
+        var made = new Dictionary<string, Box>();
+        foreach (var c in cells) {
+            if (!c.Vertex || c.Geom == null) continue;
+            var st = ParseStyle(c.Style);
+            Cell parentCell; if (c.Parent != null && byId.TryGetValue(c.Parent, out parentCell) && parentCell.Edge && c.Style.IndexOf("edgeLabel", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+            float w = Num(c.Geom, "width"), h = Num(c.Geom, "height"), x = Num(c.Geom, "x"), y = Num(c.Geom, "y");
+            string pid = c.Parent; int guard = 0;
+            while (pid != null && guard++ < 20 && byId.TryGetValue(pid, out parentCell) && parentCell.Vertex && parentCell.Geom != null) { x += Num(parentCell.Geom, "x"); y += Num(parentCell.Geom, "y"); pid = parentCell.Parent; }
+            Shape kind; string kindName = c.Attr("akisKind");
+            if (kindName == null || !Enum.TryParse(kindName, true, out kind) || !Enum.IsDefined(typeof(Shape), kind)) kind = GuessKind(st, w, h);
+            if (made.ContainsKey(c.Id)) continue;
+            var b = new Box { Id = c.Id, Kind = kind };
+            b.W = w > 0 ? Math.Min(w, 4000) : 0; b.H = h > 0 ? Math.Min(h, 4000) : 0;
+            b.X = x + w / 2; b.Y = y + h / 2;
+            string html; st.TryGetValue("html", out html);
+            b.Label = PlainText(c.Value, html == "1");
+            b.Rule = c.Attr("akisRule") ?? ""; b.ActionId = c.Attr("akisAction") ?? ""; b.Settings = c.Attr("akisSettings") ?? "";
+            b.DataOutput = c.Attr("akisOutput") == "1"; b.Breakpoint = c.Attr("akisBreakpoint") == "1";
+            decimal delay; if (c.Attr("akisDelay") != null && decimal.TryParse(c.Attr("akisDelay"), NumberStyles.Number, CultureInfo.InvariantCulture, out delay) && delay >= 0 && delay <= 86400) b.DelaySeconds = delay;
+            int fill = ColorArgb(st, "fillColor"), stroke = ColorArgb(st, "strokeColor");
+            if (fill != -1 && fill != Style.Fill[(int)kind].ToArgb()) b.Fill = fill;
+            if (stroke != -1 && stroke != Style.Line[(int)kind].ToArgb()) b.Stroke = stroke;
+            string fs; float size; if (st.TryGetValue("fontSize", out fs) && float.TryParse(fs, NumberStyles.Float, CultureInfo.InvariantCulture, out size) && size > 0 && size <= 96) b.FontSize = size;
+            made[c.Id] = b; chart.Boxes.Add(b);
+        }
+        if (chart.Boxes.Count == 0) throw Bad("draw.io çiziminde şekil bulunamadı.");
+
+        var edgeLabels = new Dictionary<string, string>();
+        foreach (var c in cells)
+            if (c.Vertex && c.Parent != null && byId.ContainsKey(c.Parent) && byId[c.Parent].Edge && c.Style.IndexOf("edgeLabel", StringComparison.OrdinalIgnoreCase) >= 0) {
+                string html; ParseStyle(c.Style).TryGetValue("html", out html);
+                if (!edgeLabels.ContainsKey(c.Parent)) edgeLabels[c.Parent] = PlainText(c.Value, html == "1");
+            }
+        foreach (var c in cells) {
+            if (!c.Edge || c.Source == null || c.Target == null || c.Source == c.Target || !made.ContainsKey(c.Source) || !made.ContainsKey(c.Target)) continue;
+            var st = ParseStyle(c.Style);
+            string html; st.TryGetValue("html", out html);
+            string label = PlainText(c.Value, html == "1");
+            string fromChild; if (label.Length == 0 && edgeLabels.TryGetValue(c.Id, out fromChild)) label = fromChild;
+            string es; st.TryGetValue("edgeStyle", out es);
+            var edge = new Edge { From = c.Source, To = c.Target, Label = label, Ortho = es != null && es.IndexOf("orthogonal", StringComparison.OrdinalIgnoreCase) >= 0 };
+            string dash; if (st.TryGetValue("dashed", out dash) && dash == "1") edge.Dashed = true;
+            edge.Stroke = ColorArgb(st, "strokeColor");
+            string sw; float width; if (st.TryGetValue("strokeWidth", out sw) && float.TryParse(sw, NumberStyles.Float, CultureInfo.InvariantCulture, out width) && width > 0 && width <= 20) edge.Width = width;
+            chart.Edges.Add(edge);
+        }
+        return chart;
+    }
+
+    // ------------------------------------------------------------ Flowgorithm
+    static readonly Regex Assign = new Regex(@"^\s*(?<name>[\p{L}_][\p{L}\p{Nd}_]*(?:\s*\[[^\]]+\])?)\s*(?<op><<=|>>=|&=|\|=|\^=|\+=|-=|\*=|/=|%=|=)\s*(?<expr>.+?)\s*$");
+    static readonly Regex Incr = new Regex(@"^\s*(?:(?<pre>\+\+|--)\s*(?<first>[\p{L}_][\p{L}\p{Nd}_]*)|(?<second>[\p{L}_][\p{L}\p{Nd}_]*)\s*(?<post>\+\+|--))\s*$");
+
+    // our rule dialect -> Flowgorithm expression
+    static string ToFlowExpr(string s) {
+        { // 3,5 -> 3.5, but not the comma between function arguments: ToFixed(x/6.96,2)
+            var sb0 = new StringBuilder(); int lv = 0; char qt = '\0'; string src = s ?? "";
+            for (int i = 0; i < src.Length; i++) { char ch = src[i];
+                if ((ch == '"' || ch == '\'') && (qt == '\0' || qt == ch)) qt = qt == '\0' ? ch : '\0';
+                else if (qt == '\0') { if (ch == '(' || ch == '[') lv++; else if (ch == ')' || ch == ']') lv--;
+                    else if (ch == ',' && lv == 0 && i > 0 && i + 1 < src.Length && char.IsDigit(src[i - 1]) && char.IsDigit(src[i + 1])) { sb0.Append('.'); continue; } }
+                sb0.Append(ch); }
+            s = sb0.ToString(); }
+        return s.Trim();
+    }
+    static string ToFlowCond(string rule) {
+        string s = Arithmetic.UpdatedParity((rule ?? "").Trim());
+        s = Regex.Replace(s, @"\b(ciftmi|tekmi)\s*\(([^()]*)\)", m => "(" + m.Groups[2].Value.Trim() + (string.Equals(m.Groups[1].Value, "ciftmi", StringComparison.OrdinalIgnoreCase) ? " % 2 == 0)" : " % 2 != 0)"), RegexOptions.IgnoreCase);
+        s = Regex.Replace(s, @"(?<![=!<>])=(?!=)", "==");
+        s = s.Replace("<>", "!=");
+        s = Regex.Replace(s, @"\bdoğru\b", "True"); s = Regex.Replace(s, @"\byanlış\b", "False");
+        s = Regex.Replace(s, @"\btrue\b", "True", RegexOptions.IgnoreCase); s = Regex.Replace(s, @"\bfalse\b", "False", RegexOptions.IgnoreCase);
+        return ToFlowExpr(s);
+    }
+    static string FlowOutput(string text) {
+        var parts = new List<string>(); int pos = 0;
+        text = (text ?? "").Replace("\\{", "\uE000").Replace("\\}", "\uE001");
+        foreach (Match m in Regex.Matches(text, @"\{([^{}]+)\}")) {
+            if (m.Index > pos) parts.Add("\"" + text.Substring(pos, m.Index - pos).Replace("\"", "'").Replace("\r", "").Replace("\n", "\" & ToChar(10) & \"") + "\"");
+            parts.Add(ToFlowExpr(m.Groups[1].Value)); pos = m.Index + m.Length;
+        }
+        if (text != null && pos < text.Length) parts.Add("\"" + text.Substring(pos).Replace("\"", "'").Replace("\r", "").Replace("\n", "\" & ToChar(10) & \"") + "\"");
+        return parts.Count == 0 ? "\"\"" : string.Join(" & ", parts).Replace("\uE000", "{").Replace("\uE001", "}");
+    }
+
+    class FlowWriter {
+        readonly Chart chart;
+        readonly Dictionary<string, List<Edge>> outs = new Dictionary<string, List<Edge>>();
+        readonly Dictionary<string, Box> boxes = new Dictionary<string, Box>();
+        readonly HashSet<Edge> back = new HashSet<Edge>();
+        readonly Dictionary<string, List<Edge>> headers = new Dictionary<string, List<Edge>>();
+        readonly HashSet<string> visited = new HashSet<string>(), handled = new HashSet<string>();
+        public readonly List<string> VarOrder = new List<string>();
+        public readonly Dictionary<string, string> VarType = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        public FlowWriter(Chart c) {
+            chart = c;
+            foreach (var b in c.Boxes) { boxes[b.Id] = b; outs[b.Id] = new List<Edge>(); }
+            foreach (var e in c.Edges) if (outs.ContainsKey(e.From) && boxes.ContainsKey(e.To)) outs[e.From].Add(e);
+        }
+        public readonly Dictionary<string, int> ArrayDecl = new Dictionary<string, int>();
+        public readonly HashSet<string> TextArray = new HashSet<string>();
+        public readonly HashSet<string> IntArray = new HashSet<string>();
+        void Declare(string name, string type) {
+            int br = name.IndexOf('[');
+            if (br >= 0) { name = name.Substring(0, br).Trim(); if (!ArrayDecl.ContainsKey(name)) ArrayDecl[name] = 100; return; }
+            if (ArrayDecl.ContainsKey(name)) return;
+            if (!VarType.ContainsKey(name)) { VarType[name] = type; VarOrder.Add(name); }
+            else if (type == "String") VarType[name] = "String";
+        }
+        static Exception Unsupported(string text) { return new InvalidDataException("Flowgorithm'e aktarılamadı: " + text); }
+
+        public Box FindStart() {
+            var starts = chart.Boxes.Where(b => b.Kind == Shape.Start).ToList();
+            if (starts.Count == 1) return starts[0];
+            if (starts.Count > 1) throw Unsupported("şemada birden fazla Başlangıç var.");
+            var roots = chart.Boxes.Where(b => !chart.Edges.Any(e => e.To == b.Id)).ToList();
+            if (roots.Count == 1) return roots[0];
+            throw Unsupported("tek bir başlangıç şekli bulunamadı.");
+        }
+
+        public List<XElement> Run(Box start) {
+            FindBackEdges(start);
+            var list = new List<XElement>();
+            Seq(start, new HashSet<string>(), list);
+            return list;
+        }
+
+        void FindBackEdges(Box start) {
+            var state = new Dictionary<string, int>();
+            var stack = new Stack<KeyValuePair<Box, int>>();
+            state[start.Id] = 1; stack.Push(new KeyValuePair<Box, int>(start, 0));
+            while (stack.Count > 0) {
+                var top = stack.Pop(); var list = outs[top.Key.Id];
+                if (top.Value >= list.Count) { state[top.Key.Id] = 2; continue; }
+                stack.Push(new KeyValuePair<Box, int>(top.Key, top.Value + 1));
+                var e = list[top.Value]; int st; state.TryGetValue(e.To, out st);
+                if (st == 1) { back.Add(e); List<Edge> hl; if (!headers.TryGetValue(e.To, out hl)) headers[e.To] = hl = new List<Edge>(); hl.Add(e); }
+                else if (st == 0) { state[e.To] = 1; stack.Push(new KeyValuePair<Box, int>(boxes[e.To], 0)); }
+            }
+        }
+        // avoid: a shape the walk must not pass through (the loop header itself, so an exit that re-enters via an outer loop does not count)
+        bool Reaches(string from, string target, string avoid = null) {
+            var seen = new HashSet<string>(); var q = new Queue<string>(); q.Enqueue(from); seen.Add(from); if (avoid != null) seen.Add(avoid);
+            while (q.Count > 0) { var id = q.Dequeue(); if (id == target) return true; foreach (var e in outs[id]) if (seen.Add(e.To)) q.Enqueue(e.To); }
+            return false;
+        }
+        string FindMerge(string a, string b) {
+            var reachB = new HashSet<string>(); var q = new Queue<string>(); q.Enqueue(b); reachB.Add(b);
+            while (q.Count > 0) { var id = q.Dequeue(); foreach (var e in outs[id]) if (!back.Contains(e) && reachB.Add(e.To)) q.Enqueue(e.To); }
+            var seen = new HashSet<string>(); q.Enqueue(a); seen.Add(a);
+            while (q.Count > 0) { var id = q.Dequeue(); if (reachB.Contains(id)) return id; foreach (var e in outs[id]) if (!back.Contains(e) && seen.Add(e.To)) q.Enqueue(e.To); }
+            return null;
+        }
+        static bool IsBranch(Box b) { return Engine.IsBranch(b.Kind); }
+        string Cond(Box b) { string r = (b.Rule ?? "").Trim(); return ToFlowCond(r.Length == 0 ? b.Label : r); }
+        static string Not(string c) { return "!(" + c + ")"; }
+        void Yn(Box b, out Edge yes, out Edge no) {
+            var ex = outs[b.Id];
+            yes = ex.FirstOrDefault(e => Engine.IsYes(e.Label)); no = ex.FirstOrDefault(e => Engine.IsNo(e.Label));
+            if (ex.Count != 2 || yes == null || no == null) throw Unsupported("\"" + Engine.Name(b) + "\" kararından Evet ve Hayır olmak üzere iki ok çıkmalı.");
+        }
+        // Real Flowgorithm files put loop statements directly under <while>/<do>/<for>; only <then>/<else> are wrapped.
+        static XElement Body(string name, List<XElement> items) { return new XElement(name, items); }
+        static XElement Loop(string kind, string expression, List<XElement> items) { return new XElement(kind, new XAttribute("expression", expression), items); }
+        // Statements of a loop: files written by Flowgorithm have them as direct children, older exports of this program used <body>.
+        static IEnumerable<XElement> LoopKids(XElement e) { var b = e.Element("body"); return b != null ? b.Elements() : e.Elements(); }
+
+        void Seq(Box cur, HashSet<string> stops, List<XElement> list) {
+            while (cur != null && !stops.Contains(cur.Id)) {
+                if (headers.ContainsKey(cur.Id) && !handled.Contains(cur.Id)) {
+                    handled.Add(cur.Id); var backs = headers[cur.Id];
+                    if (backs.Count != 1) throw Unsupported("\"" + Engine.Name(cur) + "\" şekline birden fazla geri dönüş oku geliyor.");
+                    if (IsBranch(cur)) {
+                        Edge yes, no; Yn(cur, out yes, out no);
+                        string latchId = backs[0].From;
+                        bool yesLoops = yes.To == cur.Id || Reaches(yes.To, latchId, cur.Id), noLoops = no.To == cur.Id || Reaches(no.To, latchId, cur.Id);
+                        if (yesLoops == noLoops) throw Unsupported("\"" + Engine.Name(cur) + "\" döngüsü anlaşılamadı.");
+                        var bodyEdge = yesLoops ? yes : no; var exitEdge = yesLoops ? no : yes;
+                        visited.Add(cur.Id);
+                        var inner = new List<XElement>(); var s2 = new HashSet<string>(stops) { cur.Id };
+                        Seq(boxes[bodyEdge.To], s2, inner);
+                        list.Add(Loop("while", yesLoops ? Cond(cur) : Not(Cond(cur)), inner));
+                        cur = boxes[exitEdge.To]; continue;
+                    } else {
+                        var latch = boxes[backs[0].From];
+                        if (!IsBranch(latch)) throw Unsupported("sonsuz döngü: \"" + Engine.Name(cur) + "\" şekline dönüş koşulsuz.");
+                        Edge yes, no; Yn(latch, out yes, out no);
+                        bool yesBack = back.Contains(yes);
+                        var exitEdge = yesBack ? no : yes;
+                        var inner = new List<XElement>(); var s2 = new HashSet<string>(stops) { latch.Id };
+                        Seq(cur, s2, inner);
+                        visited.Add(latch.Id);
+                        list.Add(Loop("do", yesBack ? Cond(latch) : Not(Cond(latch)), inner));
+                        cur = boxes[exitEdge.To]; continue;
+                    }
+                }
+                if (!visited.Add(cur.Id)) throw Unsupported("\"" + Engine.Name(cur) + "\" birden fazla yoldan ulaşılan, yapısal olmayan bir birleşim.");
+                if (cur.Kind == Shape.End) return;
+                if (IsBranch(cur)) {
+                    Edge yes, no; Yn(cur, out yes, out no);
+                    string merge = FindMerge(yes.To, no.To);
+                    var s2 = new HashSet<string>(stops); if (merge != null) s2.Add(merge);
+                    var thenList = new List<XElement>(); var elseList = new List<XElement>();
+                    Seq(boxes[yes.To], s2, thenList); Seq(boxes[no.To], s2, elseList);
+                    list.Add(new XElement("if", new XAttribute("expression", Cond(cur)), Body("then", thenList), Body("else", elseList)));
+                    cur = merge == null ? null : boxes[merge]; continue;
+                }
+                Statement(cur, list);
+                var ex = outs[cur.Id];
+                if (ex.Count == 0) return;
+                if (ex.Count > 1) throw Unsupported("\"" + Engine.Name(cur) + "\" şeklinden birden fazla ok çıkıyor.");
+                if (back.Contains(ex[0]) && !stops.Contains(ex[0].To)) throw Unsupported("\"" + Engine.Name(cur) + "\" geri dönüşü bir döngü koşulundan gelmiyor.");
+                cur = boxes[ex[0].To];
+            }
+        }
+
+        static XElement Comment(string text) { return new XElement("comment", new XAttribute("text", (text ?? "").Replace("\r", "").Replace("\n", " "))); }
+        void Statement(Box b, List<XElement> list) {
+            string rule = (b.Rule ?? "").Trim();
+            if (b.Kind == Shape.Start) { return; }
+            if (b.ActionId == "message") { list.Add(new XElement("output", new XAttribute("expression", FlowOutput(b.Label)), new XAttribute("newline", "True"))); return; }
+            if (b.ActionId == "customMessage") { list.Add(new XElement("output", new XAttribute("expression", FlowOutput(b.Rule)), new XAttribute("newline", "True"))); return; }
+            if (b.ActionId == "log") { list.Add(Comment(b.Label)); return; }
+            if (b.ActionId == "customLog") { list.Add(Comment(b.Rule)); return; }
+            if (b.ActionId == "zero") { Declare("sayi", "Real"); list.Add(Assignment("sayi", "0")); return; }
+            if (b.ActionId == "store") { Declare("sayi", "Real"); Declare("kayit", "Real"); list.Add(Assignment("kayit", "sayi")); return; }
+            if (b.ActionId == "read") { Declare("sayi", "Real"); Declare("kayit", "Real"); list.Add(Assignment("sayi", "kayit")); return; }
+            switch (b.Kind) {
+                case Shape.Data: case Shape.ManualInput:
+                    if (b.DataOutput) { list.Add(new XElement("output", new XAttribute("expression", FlowOutput(rule.Length == 0 ? b.Label : rule)), new XAttribute("newline", "True"))); return; }
+                    string name = rule.Length == 0 ? "sayi" : rule; if (name.IndexOf('[') < 0) Engine.CheckName(name);
+                    Declare(name, b.ActionId == "text" ? "String" : "Real");
+                    list.Add(new XElement("input", new XAttribute("variable", name))); return;
+                case Shape.Display:
+                    list.Add(new XElement("output", new XAttribute("expression", FlowOutput(rule.Length == 0 ? b.Label : rule)), new XAttribute("newline", "True"))); return;
+                case Shape.Process: case Shape.Preparation: case Shape.Subprocess: case Shape.ManualWork:
+                    if (rule.Length == 0) { if (!string.IsNullOrWhiteSpace(b.Label)) list.Add(Comment(b.Label)); return; }
+                    foreach (var raw in rule.Split(new[] { ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries)) Assignments(raw.Trim(), list);
+                    return;
+                case Shape.Delay: list.Add(Comment("Bekle: " + Engine.Number(b.DelaySeconds) + " sn")); return;
+                case Shape.Function: list.Add(Comment("Fonksiyon: " + b.Label)); return;
+                case Shape.Window: list.Add(Comment("Pencere: " + b.Label)); return;
+                case Shape.Note: if (!string.IsNullOrWhiteSpace(b.Label)) list.Add(Comment(b.Label)); return;
+                default: return;
+            }
+        }
+        static XElement Assignment(string name, string expr) { return new XElement("assign", new XAttribute("variable", name), new XAttribute("expression", expr)); }
+        void Assignments(string statement, List<XElement> list) {
+            if (statement.Length == 0) return;
+            var inc = Incr.Match(statement); string name, op, expr;
+            if (inc.Success) {
+                name = inc.Groups["first"].Success ? inc.Groups["first"].Value : inc.Groups["second"].Value;
+                op = (inc.Groups["pre"].Success ? inc.Groups["pre"].Value : inc.Groups["post"].Value) == "++" ? "+=" : "-="; expr = "1";
+            } else {
+                var m = Assign.Match(statement);
+                if (!m.Success) { list.Add(Comment(statement)); return; }
+                name = m.Groups["name"].Value; op = m.Groups["op"].Value; expr = m.Groups["expr"].Value;
+            }
+            Declare(name, "Real"); expr = ToFlowExpr(expr);
+            switch (op) {
+                case "=": list.Add(Assignment(name, expr)); return;
+                case "+=": case "-=": case "*=": case "/=": case "%=":
+                    list.Add(Assignment(name, name + " " + op.Substring(0, 1) + " (" + expr + ")")); return;
+                default: list.Add(Comment(statement)); return;
+            }
+        }
+        // Start shape "Settings" initial values.
+        public void StartSettings(Box start, List<XElement> declares, List<XElement> assigns) {
+            if (start.Kind != Shape.Start || string.IsNullOrWhiteSpace(start.Settings)) return;
+            string settings = start.Settings;
+            if (settings.IndexOf('=') < 0 && settings.IndexOf(';') < 0 && settings.IndexOf('\n') < 0) settings = settings.Replace(',', ';');
+            foreach (var item in settings.Split(new[] { ';', '\n' }, StringSplitOptions.RemoveEmptyEntries)) {
+                var kv = item.Split(new[] { '=' }, 2); string name = kv[0].Trim(), declared = null;
+                int colon = name.IndexOf(':'); if (colon > 0) { declared = name.Substring(colon + 1).Trim(); name = name.Substring(0, colon).Trim(); }
+                var arr = Regex.Match(name, @"^([\p{L}_][\p{L}\p{Nd}_]*)\[(\d{1,5})\]$");
+                var dyn = Regex.Match(name, @"^([\p{L}_][\p{L}\p{Nd}_]*)\[\]$");
+                if (dyn.Success) { ArrayDecl[dyn.Groups[1].Value] = 100; if (string.Equals(declared, "Integer", StringComparison.OrdinalIgnoreCase)) IntArray.Add(dyn.Groups[1].Value); if (kv.Length == 2 && kv[1].Trim().StartsWith("\"")) TextArray.Add(dyn.Groups[1].Value); continue; } // size known only at run time
+                if (arr.Success) { ArrayDecl[arr.Groups[1].Value] = int.Parse(arr.Groups[2].Value); if (kv.Length == 2 && kv[1].Trim().StartsWith("\"")) TextArray.Add(arr.Groups[1].Value); if (string.Equals(declared, "Integer", StringComparison.OrdinalIgnoreCase)) IntArray.Add(arr.Groups[1].Value); continue; }
+                Engine.CheckName(name);
+                if (kv.Length == 1) { Declare(name, declared ?? "Real"); continue; }
+                string init = kv[1].Trim();
+                bool text = init.Length >= 2 && (init[0] == '"' || init[0] == '\'') && init[init.Length - 1] == init[0];
+                Declare(name, text ? "String" : declared ?? "Real");
+                assigns.Add(Assignment(name, text ? "\"" + init.Substring(1, init.Length - 2).Replace("\"", "'") + "\"" : ToFlowExpr(init)));
+            }
+        }
+    }
+
+    public static XDocument FprgDocument(Chart chart) {
+        if (chart.Boxes.Count == 0) throw Bad("Şema boş.");
+        var w = new FlowWriter(chart);
+        var start = w.FindStart();
+        var initDeclares = new List<XElement>(); var initAssigns = new List<XElement>();
+        w.StartSettings(start, initDeclares, initAssigns);
+        var body = w.Run(start);
+        var all = new List<XElement>();
+        foreach (var a in w.ArrayDecl)
+            all.Add(new XElement("declare", new XAttribute("name", a.Key), new XAttribute("type", w.TextArray.Contains(a.Key) ? "String" : w.IntArray.Contains(a.Key) ? "Integer" : "Real"), new XAttribute("array", "True"), new XAttribute("size", a.Value.ToString(CultureInfo.InvariantCulture))));
+        foreach (var name in w.VarOrder.Where(n => !w.ArrayDecl.ContainsKey(n)))
+            all.Add(new XElement("declare", new XAttribute("name", name), new XAttribute("type", w.VarType[name]), new XAttribute("array", "False"), new XAttribute("size", "")));
+        all.AddRange(initAssigns); all.AddRange(body);
+        string stamp = DateTime.Now.ToString("yyyy-MM-dd hh:mm:ss tt", CultureInfo.InvariantCulture);
+        var attrs = new XElement("attributes",
+            new XElement("attribute", new XAttribute("name", "name"), new XAttribute("value", "")),
+            new XElement("attribute", new XAttribute("name", "authors"), new XAttribute("value", "flowchartmakerots")),
+            new XElement("attribute", new XAttribute("name", "about"), new XAttribute("value", "")),
+            new XElement("attribute", new XAttribute("name", "saved"), new XAttribute("value", stamp + "|")));
+        var main = new XElement("function", new XAttribute("name", "Main"), new XAttribute("type", "None"), new XAttribute("variable", ""), new XElement("parameters"), new XElement("body", all));
+        return new XDocument(new XElement("flowgorithm", new XAttribute("fileversion", "3.0"), attrs, main));
+    }
+
+    // Flowgorithm -> our dialect
+    static string FromFlowExpr(string s) {
+        s = (s ?? "").Trim();
+        var sb = new StringBuilder(); var parts = Regex.Split(s, "(\"[^\"]*\")");
+        foreach (var p in parts) {
+            if (p.Length > 0 && p[0] == '"') { sb.Append(p); continue; }
+            string t = Regex.Replace(p, @"\b(and)\b", "&&", RegexOptions.IgnoreCase);
+            t = Regex.Replace(t, @"\b(or)\b", "||", RegexOptions.IgnoreCase);
+            t = Regex.Replace(t, @"\bnot\b", "!", RegexOptions.IgnoreCase);
+            t = Regex.Replace(t, @"\bmod\b", "%", RegexOptions.IgnoreCase);
+            t = Regex.Replace(t, @"\bTrue\b", "true"); t = Regex.Replace(t, @"\bFalse\b", "false");
+            sb.Append(t);
+        }
+        return sb.ToString();
+    }
+    static string FromFlowOutput(string expr) {
+        var sb = new StringBuilder();
+        foreach (var part in SplitConcat(expr ?? "")) {
+            string p = part.Trim();
+            if (p.Length >= 2 && p[0] == '"' && p[p.Length - 1] == '"') sb.Append(p.Substring(1, p.Length - 2).Replace("{", "\\{").Replace("}", "\\}"));
+            else if (p.Length > 0) sb.Append('{').Append(FromFlowExpr(p)).Append('}');
+        }
+        return sb.ToString();
+    }
+    static List<string> SplitConcat(string s) {
+        var list = new List<string>(); var cur = new StringBuilder(); bool q = false; int depth = 0;
+        bool plusJoins = s.IndexOf('"') >= 0 && s.IndexOf('&') < 0; // with & present, + is arithmetic // Flowgorithm also joins text with + ("Total: " + total)
+        foreach (char ch in s) {
+            if (ch == '"') q = !q;
+            if (!q && (ch == '(' || ch == '[')) depth++;
+            if (!q && (ch == ')' || ch == ']')) depth--;
+            if (!q && depth == 0 && (ch == '&' || (plusJoins && ch == '+'))) { list.Add(cur.ToString()); cur.Length = 0; continue; }
+            cur.Append(ch);
+        }
+        list.Add(cur.ToString()); return list;
+    }
+
+    class Blk {
+        public Box First;
+        public List<KeyValuePair<Box, string>> Exits = new List<KeyValuePair<Box, string>>();
+        public List<Box> Made = new List<Box>();
+        public float Left, Right, Bottom;
+        public void Absorb(Blk o) { Made.AddRange(o.Made); Left = Math.Min(Left, o.Left); Right = Math.Max(Right, o.Right); Bottom = Math.Max(Bottom, o.Bottom); }
+        public void Shift(float dx) { foreach (var b in Made) b.X += dx; Left += dx; Right += dx; }
+    }
+
+    class FlowReader {
+        public readonly Chart C = new Chart();
+        readonly Dictionary<string, string> types = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        const float Step = 110, Side = 44;
+        int count;
+
+        public IEnumerable<KeyValuePair<string, string>> Types { get { return types; } }
+        readonly Dictionary<string, int> arrays = new Dictionary<string, int>();
+        public readonly HashSet<string> textArrays = new HashSet<string>();
+        public readonly HashSet<string> intArrays = new HashSet<string>();
+        public readonly Dictionary<string, string> dynArrays = new Dictionary<string, string>();
+        public IEnumerable<KeyValuePair<string, int>> Arrays { get { return arrays; } }
+        Dictionary<string, XElement> funcs = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
+        int resultCount, forCount;
+        public void SetFunctions(IEnumerable<XElement> all) {
+            foreach (var f in all) { string n = (string)f.Attribute("name") ?? ""; if (!string.Equals(n, "Main", StringComparison.OrdinalIgnoreCase) && Regex.IsMatch(n, @"^[\p{L}_][\p{L}\p{Nd}_]*$")) funcs[n] = f; }
+        }
+
+        // ---- user functions are inlined: parameters become assignments, locals get a name prefix, the result goes to a fresh variable
+        static readonly string[] CallAttrs = { "expression" };
+        public List<XElement> Expand(IEnumerable<XElement> stmts, int depth) {
+            var res = new List<XElement>();
+            foreach (var st in stmts) {
+                string nm = st.Name.LocalName.ToLowerInvariant();
+                if (nm == "assign" || nm == "output" || nm == "call") {
+                    string ex = (string)st.Attribute("expression") ?? "";
+                    if (nm == "call" && funcs.ContainsKey(ex.Trim())) ex = ex.Trim() + "()"; // "call AddNumbers" without parentheses
+                    var pre = new List<XElement>();
+                    if (funcs.Count > 0) ex = Hoist(ex, pre, depth, nm == "call");
+                    res.AddRange(pre);
+                    if (nm == "call" && ex.Length == 0) continue;
+                    var c = new XElement(st); c.SetAttributeValue("expression", ex); res.Add(c);
+                } else if (nm == "if") {
+                    var c = new XElement(st.Name, st.Attributes());
+                    var preIf = new List<XElement>();
+                    if (funcs.Count > 0) { c.SetAttributeValue("expression", Hoist((string)st.Attribute("expression") ?? "", preIf, depth, false)); res.AddRange(preIf); }
+                    foreach (var part in st.Elements()) { var q = new XElement(part.Name, part.Attributes()); q.Add(Expand(part.Elements(), depth)); c.Add(q); }
+                    res.Add(c);
+                } else if (nm == "while" || nm == "do" || nm == "for") {
+                    var c = new XElement(st.Name, st.Attributes()); var kids = Expand(LoopKids(st), depth);
+                    if (funcs.Count > 0 && nm != "for" && Regex.IsMatch((string)st.Attribute("expression") ?? "", @"[\p{L}_]\s*\(")) {
+                        // the condition calls a user function: evaluate it before the loop and again at the end of every pass
+                        var first = new List<XElement>(); string cond = Hoist((string)st.Attribute("expression") ?? "", first, depth, false);
+                        if (nm == "while") res.AddRange(first);
+                        c.SetAttributeValue("expression", cond); kids.AddRange(first.Select(x => new XElement(x)));
+                    }
+                    c.Add(kids); res.Add(c);
+                } else res.Add(st);
+            }
+            return res;
+        }
+        static List<string> SplitArgs(string a) {
+            var list = new List<string>(); int d = 0; char q = '\0'; var cur = new StringBuilder();
+            foreach (char ch in a) {
+                if ((ch == '"' || ch == '\'') && (q == '\0' || q == ch)) q = q == '\0' ? ch : '\0';
+                if (q == '\0') { if (ch == '(' || ch == '[') d++; else if (ch == ')' || ch == ']') d--; else if (ch == ',' && d == 0) { list.Add(cur.ToString().Trim()); cur.Clear(); continue; } }
+                cur.Append(ch);
+            }
+            if (cur.ToString().Trim().Length > 0 || list.Count > 0) list.Add(cur.ToString().Trim());
+            return list;
+        }
+        string Hoist(string ex, List<XElement> pre, int depth, bool wholeCall) {
+            for (int guard = 0; guard < 50; guard++) {
+                int at = -1, endAt = -1; string fn = null; List<string> args = null; char q = '\0';
+                for (int i = 0; i < ex.Length && at < 0; i++) {
+                    char ch = ex[i];
+                    if ((ch == '"' || ch == '\'') && (q == '\0' || q == ch)) { q = q == '\0' ? ch : '\0'; continue; }
+                    if (q != '\0' || !(char.IsLetter(ch) || ch == '_') || (i > 0 && (char.IsLetterOrDigit(ex[i - 1]) || ex[i - 1] == '_'))) continue;
+                    int j = i; while (j < ex.Length && (char.IsLetterOrDigit(ex[j]) || ex[j] == '_')) j++;
+                    string id = ex.Substring(i, j - i); int k = j; while (k < ex.Length && ex[k] == ' ') k++;
+                    if (!funcs.ContainsKey(id) || k >= ex.Length || ex[k] != '(') { i = j - 1; continue; }
+                    int d = 0, m = k; char q2 = '\0';
+                    for (; m < ex.Length; m++) { char c2 = ex[m]; if ((c2 == '"' || c2 == '\'') && (q2 == '\0' || q2 == c2)) q2 = q2 == '\0' ? c2 : '\0'; if (q2 != '\0') continue; if (c2 == '(') d++; else if (c2 == ')' && --d == 0) break; }
+                    if (m >= ex.Length) throw Bad("Flowgorithm işlev çağrısında kapanış parantezi eksik: " + ex);
+                    at = i; endAt = m + 1; fn = id; args = SplitArgs(ex.Substring(k + 1, m - k - 1));
+                }
+                if (at < 0) return ex;
+                string res = Inline(funcs[fn], args, pre, depth + 1);
+                if (wholeCall && at == 0 && ex.Substring(endAt).Trim().Length == 0) return "";
+                ex = ex.Substring(0, at) + (res ?? "0") + ex.Substring(endAt);
+            }
+            throw Bad("Flowgorithm ifadesinde çok fazla işlev çağrısı var.");
+        }
+        string Inline(XElement f, List<string> args, List<XElement> pre, int depth) {
+            if (depth > 6) throw Bad("Flowgorithm işlevleri çok iç içe ya da kendini çağırıyor (özyineleme desteklenmiyor).");
+            string fname = (string)f.Attribute("name"), retVar = ((string)f.Attribute("variable") ?? "").Trim();
+            string prefix = fname + "_" + (++resultCount) + "_";
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var parms = f.Element("parameters") == null ? new List<XElement>() : f.Element("parameters").Elements("parameter").ToList();
+            for (int i = 0; i < parms.Count; i++) {
+                string pn = (string)parms[i].Attribute("name") ?? ""; string arg = i < args.Count ? args[i] : "0";
+                if (string.Equals((string)parms[i].Attribute("array"), "True", StringComparison.OrdinalIgnoreCase)) { map[pn] = arg; continue; }
+                map[pn] = prefix + pn; Declare(new XElement("declare", new XAttribute("name", prefix + pn), new XAttribute("type", (string)parms[i].Attribute("type") ?? "Real")));
+                pre.Add(new XElement("assign", new XAttribute("variable", prefix + pn), new XAttribute("expression", arg)));
+            }
+            var body = f.Element("body") == null ? new XElement[0] : f.Element("body").Elements().Select(x => new XElement(x)).ToArray();
+            foreach (var d in body.SelectMany(x => x.DescendantsAndSelf("declare")))
+                foreach (var part in (((string)d.Attribute("name")) ?? (string)d.Attribute("variables") ?? "").Split(',')) { string t = part.Trim(); if (t.Length > 0 && !map.ContainsKey(t)) map[t] = prefix + t; }
+            if (retVar.Length > 0 && !map.ContainsKey(retVar)) map[retVar] = prefix + retVar;
+            foreach (var el in body.SelectMany(x => x.DescendantsAndSelf())) {
+                foreach (string an in new[] { "expression", "variable", "name", "variables", "start", "end", "step" }) {
+                    var at = el.Attribute(an); if (at == null) continue;
+                    if ((an == "name" || an == "variables") && el.Name.LocalName != "declare") continue;
+                    if (an == "name" || an == "variables") { at.Value = string.Join(",", at.Value.Split(',').Select(x => { string t = x.Trim(); return map.ContainsKey(t) ? map[t] : t; })); continue; }
+                    at.Value = RenameIds(at.Value, map);
+                }
+            }
+            foreach (var d in body.SelectMany(x => x.DescendantsAndSelf("declare")).ToList()) Declare(d);
+            foreach (var x in body.Where(b => b.Name.LocalName == "declare").ToList()) { }
+            var expanded = Expand(body.Where(b => b.Name.LocalName != "declare"), depth);
+            pre.AddRange(expanded);
+            if (retVar.Length == 0) return null;
+            string rv = "ret_" + (++resultCount);
+            Declare(new XElement("declare", new XAttribute("name", rv), new XAttribute("type", (string)f.Attribute("type") ?? "Real")));
+            pre.Add(new XElement("assign", new XAttribute("variable", rv), new XAttribute("expression", map[retVar])));
+            return rv;
+        }
+        static string RenameIds(string ex, Dictionary<string, string> map) {
+            var sb = new StringBuilder(); var parts = Regex.Split(ex ?? "", "(\"[^\"]*\")");
+            foreach (var p in parts) {
+                if (p.Length > 0 && p[0] == '"') { sb.Append(p); continue; }
+                sb.Append(Regex.Replace(p, @"(?<![\p{L}\p{Nd}_])[\p{L}_][\p{L}\p{Nd}_]*", m => map.ContainsKey(m.Value) ? map[m.Value] : m.Value));
+            }
+            return sb.ToString();
+        }
+        public void Declare(XElement e) {
+            // Flowgorithm allows "a,b,c" in one declaration; arrays have no counterpart here and are skipped.
+            if (string.Equals((string)e.Attribute("array"), "True", StringComparison.OrdinalIgnoreCase)) {
+                string type = ((string)e.Attribute("type") ?? "").Trim(); int size;
+                bool fixedSize = int.TryParse(((string)e.Attribute("size") ?? "").Trim(), out size) && size > 0 && size <= 10000;
+                foreach (var part in (((string)e.Attribute("name")) ?? (string)e.Attribute("variables") ?? "").Split(',')) { // "A, B" declares two arrays
+                    string nm = part.Trim(); if (!Regex.IsMatch(nm, @"^[\p{L}_][\p{L}\p{Nd}_]*$")) continue;
+                    if (fixedSize) arrays[nm] = size; else dynArrays[nm] = type; // size="n": created while running
+                    if (string.Equals(type, "String", StringComparison.OrdinalIgnoreCase)) textArrays.Add(nm);
+                    if (string.Equals(type, "Integer", StringComparison.OrdinalIgnoreCase)) intArrays.Add(nm);
+                }
+                return;
+            }
+            var names = (((string)e.Attribute("name")) ?? (string)e.Attribute("variables") ?? "").Split(',');
+            var kinds = ((string)e.Attribute("type") ?? "Real").Split(','); // 2.x files list one type per name
+            for (int i = 0; i < names.Length; i++) {
+                string part = names[i].Trim();
+                if (Regex.IsMatch(part, @"^[\p{L}_][\p{L}\p{Nd}_]*$")) types[part] = (kinds.Length == names.Length ? kinds[i] : kinds[0]).Trim();
+            }
+        }
+
+        Blk One(Box b) {
+            var r = b.Bounds(); var k = new Blk { First = b, Left = r.Left, Right = r.Right, Bottom = r.Bottom };
+            k.Made.Add(b); k.Exits.Add(new KeyValuePair<Box, string>(b, "")); return k;
+        }
+        Box Add(Shape s, float x, float y, string label, string rule) {
+            if (++count > 5000) throw Bad("Flowgorithm dosyası çok büyük.");
+            var b = C.Add(s, x, y, (label ?? "").Replace("\r\n", "\n").Replace("\r", "\n")); b.Rule = (rule ?? "").Replace("\r\n", "\n").Replace("\r", "\n"); return b;
+        }
+        void Connect(List<KeyValuePair<Box, string>> tails, Box to) { foreach (var t in tails) C.Link(t.Key, to, t.Value); }
+        static XElement Loop(string kind, string expression, List<XElement> items) { return new XElement(kind, new XAttribute("expression", expression), items); }
+        static IEnumerable<XElement> LoopKids(XElement e) { var b = e.Element("body"); return b != null ? b.Elements() : e.Elements(); }
+        static IEnumerable<XElement> Kids(XElement e, string name) { var n = e == null ? null : e.Element(name); return n == null ? new XElement[0] : n.Elements(); }
+
+        public Blk Build(IEnumerable<XElement> stmts, float cx, float y) {
+            var r = new Blk { Left = cx, Right = cx, Bottom = y - Step }; List<KeyValuePair<Box, string>> tails = null; float cy = y;
+            foreach (var st in stmts) {
+                var piece = Stmt(st, cx, cy);
+                if (piece == null || piece.First == null) continue;
+                if (r.First == null) { r.First = piece.First; r.Left = piece.Left; r.Right = piece.Right; r.Bottom = piece.Bottom; r.Made.AddRange(piece.Made); }
+                else { Connect(tails, piece.First); r.Absorb(piece); }
+                tails = piece.Exits; cy = piece.Bottom + Step - 4;
+            }
+            if (tails != null) r.Exits = tails;
+            return r;
+        }
+
+        Blk Stmt(XElement e, float cx, float y) {
+            string name = e.Name.LocalName.ToLowerInvariant();
+            switch (name) {
+                case "declare": {
+                    Declare(e); return null; }
+                case "assign": {
+                    string v = (string)e.Attribute("variable") ?? "", ex = FromFlowExpr((string)e.Attribute("expression"));
+                    string text = v + " = " + ex; return One(Add(Shape.Process, cx, y, text, text)); }
+                case "input": {
+                    string v = (string)e.Attribute("variable") ?? "sayi"; string t; types.TryGetValue(v, out t);
+                    if (t == null && v.IndexOf('[') > 0 && textArrays.Contains(v.Substring(0, v.IndexOf('[')).Trim())) t = "String"; // element of a text array
+                    var b = Add(Shape.Data, cx, y, v + " değerini gir", v);
+                    if (string.Equals(t, "String", StringComparison.OrdinalIgnoreCase)) b.ActionId = "text";
+                    else if (string.Equals(t, "Integer", StringComparison.OrdinalIgnoreCase)) b.ActionId = "integer";
+                    return One(b); }
+                case "output": {
+                    string text = FromFlowOutput((string)e.Attribute("expression")); return One(Add(Shape.Display, cx, y, text, text)); }
+                case "call": return One(Add(Shape.Subprocess, cx, y, (string)e.Attribute("expression") ?? "Çağrı", ""));
+                case "comment": return One(Add(Shape.Note, cx, y, (string)e.Attribute("text") ?? "", ""));
+                case "if": return IfBlock(e, cx, y);
+                case "while": return WhileBlock(e, cx, y);
+                case "do": return DoBlock(e, cx, y);
+                case "for": return ForBlock(e, cx, y);
+                default: return One(Add(Shape.Note, cx, y, "Desteklenmeyen adım: " + e.Name.LocalName, ""));
+            }
+        }
+
+        Blk IfBlock(XElement e, float cx, float y) {
+            string cond = FromFlowExpr((string)e.Attribute("expression"));
+            var d = Add(Shape.Decision, cx, y, cond, cond); var dr = d.Bounds();
+            var thenB = Build(Kids(e, "then"), cx, y + Step + 20); var elseB = Build(Kids(e, "else"), cx, y + Step + 20);
+            if (thenB.First != null && elseB.First != null) { thenB.Shift(-(thenB.Right - cx) - Side); elseB.Shift((cx - elseB.Left) + Side); }
+            else if (thenB.First != null) thenB.Shift(-(thenB.Right - cx) - Side);
+            else if (elseB.First != null) elseB.Shift((cx - elseB.Left) + Side);
+            var r = new Blk { First = d, Left = Math.Min(dr.Left, Math.Min(thenB.First != null ? thenB.Left : dr.Left, elseB.First != null ? elseB.Left : dr.Left)), Right = Math.Max(dr.Right, Math.Max(thenB.First != null ? thenB.Right : dr.Right, elseB.First != null ? elseB.Right : dr.Right)), Bottom = dr.Bottom };
+            r.Made.Add(d);
+            if (thenB.First != null) { C.Link(d, thenB.First, "Evet"); r.Exits.AddRange(thenB.Exits); r.Made.AddRange(thenB.Made); r.Bottom = Math.Max(r.Bottom, thenB.Bottom); }
+            else r.Exits.Add(new KeyValuePair<Box, string>(d, "Evet"));
+            if (elseB.First != null) { C.Link(d, elseB.First, "Hayır"); r.Exits.AddRange(elseB.Exits); r.Made.AddRange(elseB.Made); r.Bottom = Math.Max(r.Bottom, elseB.Bottom); }
+            else r.Exits.Add(new KeyValuePair<Box, string>(d, "Hayır"));
+            return r;
+        }
+
+        Blk WhileBlock(XElement e, float cx, float y) {
+            string cond = FromFlowExpr((string)e.Attribute("expression"));
+            var d = Add(Shape.Decision, cx, y, cond, cond); var dr = d.Bounds();
+            var body = Build(LoopKids(e), cx, y + Step + 20);
+            if (body.First == null) { var n = Add(Shape.Note, cx, y + Step + 20, "Boş döngü gövdesi", ""); body = One(n); }
+            body.Shift((cx - body.Left) + Side + 16);
+            C.Link(d, body.First, "Evet"); Connect(body.Exits, d);
+            var r = new Blk { First = d, Left = dr.Left, Right = Math.Max(dr.Right, body.Right), Bottom = Math.Max(dr.Bottom, body.Bottom) };
+            r.Made.Add(d); r.Made.AddRange(body.Made); r.Exits.Add(new KeyValuePair<Box, string>(d, "Hayır"));
+            return r;
+        }
+
+        Blk DoBlock(XElement e, float cx, float y) {
+            string cond = FromFlowExpr((string)e.Attribute("expression"));
+            var body = Build(LoopKids(e), cx, y);
+            if (body.First == null) body = One(Add(Shape.Note, cx, y, "Boş döngü gövdesi", ""));
+            var d = Add(Shape.Decision, cx, body.Bottom + 90, cond, cond); var dr = d.Bounds();
+            Connect(body.Exits, d); C.Link(d, body.First, "Evet");
+            var r = new Blk { First = body.First, Left = Math.Min(body.Left, dr.Left), Right = Math.Max(body.Right, dr.Right), Bottom = dr.Bottom };
+            r.Made.AddRange(body.Made); r.Made.Add(d); r.Exits.Add(new KeyValuePair<Box, string>(d, "Hayır"));
+            return r;
+        }
+
+        Blk ForBlock(XElement e, float cx, float y) {
+            string v = (string)e.Attribute("variable") ?? "i", start = (string)e.Attribute("start") ?? "0", end = (string)e.Attribute("end") ?? "0", step = (string)e.Attribute("step") ?? "1";
+            bool dec = string.Equals((string)e.Attribute("direction"), "dec", StringComparison.OrdinalIgnoreCase);
+            Func<string, string, XElement> assign = (name, expr) => new XElement("assign", new XAttribute("variable", name), new XAttribute("expression", expr));
+            // Flowgorithm reads the end and step once, when the loop starts; a changing variable there must not change the loop.
+            var pre = new List<XElement>();
+            double num;
+            if (!double.TryParse(end.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out num)) { string ev = "for_end_" + (++forCount); pre.Add(assign(ev, end)); end = ev; }
+            if (!double.TryParse(step.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out num)) { string sv = "for_step_" + (++forCount); pre.Add(assign(sv, step)); step = sv; }
+            var body = new List<XElement>(LoopKids(e)); body.Add(assign(v, v + (dec ? " - " : " + ") + "(" + step + ")"));
+            var loop = Loop("while", v + (dec ? " >= " : " <= ") + "(" + end + ")", body);
+            pre.Add(assign(v, start)); pre.Add(loop);
+            return Build(pre, cx, y);
+        }
+    }
+
+    public static Chart ReadFprg(Stream s) {
+        var doc = LoadXml(s, "Flowgorithm");
+        if (doc.Root == null || doc.Root.Name.LocalName != "flowgorithm") throw Bad("Bu dosya bir Flowgorithm (.fprg) dosyası değil.");
+        var functions = doc.Root.Elements("function").ToList();
+        var main = functions.FirstOrDefault(f => string.Equals((string)f.Attribute("name"), "Main", StringComparison.OrdinalIgnoreCase)) ?? functions.FirstOrDefault();
+        // Flowgorithm 1.x/2.x files keep the program in <main> with the statements directly inside.
+        var oldMain = doc.Root.Element("main");
+        if (main == null && oldMain != null) main = new XElement("function", new XAttribute("name", "Main"), new XElement("body", oldMain.Elements()));
+        if (main == null) throw Bad("Flowgorithm dosyasında fonksiyon bulunamadı.");
+        var r = new FlowReader();
+        r.SetFunctions(functions);
+        var stmts = r.Expand(main.Element("body") == null ? new XElement[0] : main.Element("body").Elements(), 0).ToArray();
+        // declarations first so input types are known when the steps are built
+        foreach (var d in stmts.Where(x => x.Name.LocalName == "declare")) r.Declare(d);
+        var c = r.C;
+        var start = c.Add(Shape.Start, 0, 0, Style.Bilingual(Shape.Start));
+        var init = new List<string>();
+        foreach (var kv in r.Types) {
+            string t = (kv.Value ?? "").Trim();
+            if (string.Equals(t, "String", StringComparison.OrdinalIgnoreCase)) init.Add(kv.Key + "=\"\"");
+            else if (string.Equals(t, "Integer", StringComparison.OrdinalIgnoreCase) || string.Equals(t, "Boolean", StringComparison.OrdinalIgnoreCase)) init.Add(kv.Key + ":" + (char.ToUpperInvariant(t[0]) + t.Substring(1).ToLowerInvariant()));
+            else init.Add(kv.Key);
+        }
+        foreach (var a in r.dynArrays) { string t = a.Value ?? ""; if (string.Equals(t, "Integer", StringComparison.OrdinalIgnoreCase) || string.Equals(t, "Boolean", StringComparison.OrdinalIgnoreCase)) init.Add(a.Key + "[]:" + char.ToUpperInvariant(t[0]) + t.Substring(1).ToLowerInvariant()); else if (string.Equals(t, "String", StringComparison.OrdinalIgnoreCase)) init.Add(a.Key + "[]=\"\""); }
+        foreach (var a in r.Arrays) init.Add(a.Key + "[" + a.Value + "]" + (r.intArrays.Contains(a.Key) ? ":Integer" : "") + (r.textArrays.Contains(a.Key) ? "=\"\"" : ""));
+        start.Settings = string.Join(";", init);
+        var block = r.Build(stmts, 0, 112);
+        var end = c.Add(Shape.End, 0, block.First == null ? 112 : block.Bottom + 88, Style.Bilingual(Shape.End));
+        if (block.First == null) c.Link(start, end, "");
+        else { c.Link(start, block.First, ""); foreach (var t in block.Exits) c.Link(t.Key, end, t.Value); }
+        c.OrthogonalArrows = true;
+        return c;
+    }
+}
+}

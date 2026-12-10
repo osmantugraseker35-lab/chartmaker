@@ -128,9 +128,16 @@ class Board:Control {
         return new PointF(cx+dx*low,cy+dy*low);
     }
 
+    // Shape lookup for routing; rebuilt only when the chart's shapes change, so a 600-shape chart stays smooth.
+    Dictionary<string,Box> routeMap;List<Box> routeList;int routeCount=-1;
+    Dictionary<string,Box> RouteMap(){
+        if(routeMap==null || routeList!=Doc.Boxes || routeCount!=Doc.Boxes.Count){routeMap=new Dictionary<string,Box>();foreach(var x in Doc.Boxes)routeMap[x.Id]=x;routeList=Doc.Boxes;routeCount=Doc.Boxes.Count;}
+        return routeMap;
+    }
     public PointF[] RouteFor(Edge e){
-        var map=Doc.Boxes.ToDictionary(x=>x.Id);
-        Box a,b;if(!map.TryGetValue(e.From,out a) || !map.TryGetValue(e.To,out b))return null;
+        var map=RouteMap();
+        Box a,b;
+        if(!map.TryGetValue(e.From,out a) || !map.TryGetValue(e.To,out b)){routeMap=null;map=RouteMap();if(!map.TryGetValue(e.From,out a) || !map.TryGetValue(e.To,out b))return null;}
         RectangleF ra=a.Bounds(),rb=b.Bounds();
         if(!(Doc.OrthogonalArrows??e.Ortho)){
             return new[]{Boundary(a.Kind,ra,rb),Boundary(b.Kind,rb,ra)};

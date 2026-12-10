@@ -17,7 +17,7 @@ namespace Akis {
 class Editor:Form {
     readonly Board board=new Board();
     readonly Button undo,redo,connect,erase;
-    readonly ToolStripMenuItem exportPng,exportSvg,exportExe;
+    readonly ToolStripMenuItem exportPng,exportSvg,exportExe,exportJson,exportDrawio,exportFprg;
     readonly Label title,counts,guide,zoom;
     readonly ToolTip tips=new ToolTip();
     string file;
@@ -66,7 +66,7 @@ class Editor:Form {
 
         var menu=new ContextMenuStrip();
         menu.Items.Add(Item("Yeni şema   Ctrl+N",(s,e)=>NewChart()));
-        menu.Items.Add(Item("Şema aç…   Ctrl+O",(s,e)=>OpenDialog()));
+        menu.Items.Add(Item("Şema aç / içe aktar…   Ctrl+O",(s,e)=>OpenDialog()));
         menu.Items.Add(Item("Kaydet   Ctrl+S",(s,e)=>Save(false)));
         menu.Items.Add(Item("Farklı kaydet…",(s,e)=>Save(true)));
         menu.Items.Add(new ToolStripSeparator());
@@ -76,7 +76,10 @@ class Editor:Form {
         menu.Items.Add(new ToolStripSeparator());
         exportPng=Item("PNG olarak aktar…",(s,e)=>ExportPng());
         exportSvg=Item("SVG olarak aktar…",(s,e)=>ExportSvg());
-        exportExe=Item("EXE olarak aktar…",(s,e)=>ExportExe());menu.Items.Add(exportExe);menu.Items.Add(exportPng);menu.Items.Add(exportSvg);
+        exportExe=Item("EXE olarak aktar…",(s,e)=>ExportExe());exportJson=Item("JSON olarak aktar…",(s,e)=>ExportFormat("JSON dosyası (*.json)|*.json","json","JSON"));
+        exportDrawio=Item("draw.io olarak aktar…",(s,e)=>ExportFormat("draw.io çizimi (*.drawio)|*.drawio","drawio","draw.io"));
+        exportFprg=Item("Flowgorithm (.fprg) olarak aktar…",(s,e)=>ExportFormat("Flowgorithm dosyası (*.fprg)|*.fprg","fprg","Flowgorithm"));
+        menu.Items.Add(exportExe);menu.Items.Add(exportPng);menu.Items.Add(exportSvg);menu.Items.Add(exportJson);menu.Items.Add(exportDrawio);menu.Items.Add(exportFprg);
         menu.Items.Add(Item("Yazdır…   Ctrl+P",(s,e)=>Print()));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("Çıkış",(s,e)=>Close()));
@@ -283,7 +286,7 @@ class Editor:Form {
         undo.Enabled=board.CanUndo;redo.Enabled=board.CanRedo;
         // Style panel appears only when there is something to style, so the
         // canvas keeps the full width while drawing.
-        exportExe.Enabled=exportPng.Enabled=exportSvg.Enabled=board.Doc.Boxes.Count>0;
+        exportExe.Enabled=exportPng.Enabled=exportSvg.Enabled=exportJson.Enabled=exportDrawio.Enabled=exportFprg.Enabled=board.Doc.Boxes.Count>0;
         connect.BackColor=board.Linking?Style.Accent:Light;connect.ForeColor=board.Linking?Color.White:Style.Ink;
         erase.BackColor=board.Erasing?Style.Accent:Light;erase.ForeColor=board.Erasing?Color.White:Style.Ink;
         guide.Text=board.Erasing?"Silmek istediğin oka veya şekle tıkla.    Esc · İptal":
@@ -362,9 +365,9 @@ class Editor:Form {
             bool customAction=b!=null && !presets && !delay && !varName;
             bool customActionVisible=false;
             if(presets){
-                int picked;decimal number;string variableName;
+                int picked;double number;string variableName;
                 bool matched=Engine.MatchPreset(b.Kind,b.Rule??"",b.Label??"",out picked,out number,out variableName);
-                if(matched && (number < -1000000m || number > 1000000m || Decimal.Round(number,3)!=number))matched=false;
+                if(matched && (number < -1000000d || number > 1000000d || Math.Round(number,3)!=number))matched=false;
                 var list=Engine.Presets(b.Kind);
                 bool asksValue=true;
 
@@ -376,7 +379,7 @@ class Editor:Form {
                 presetBox.SelectedIndex=matched?picked:0;
                 var variable=new TextBox{Text=matched?variableName:Engine.GuessVariable(b.Kind,b.Rule??""),Font=Style.Font(13)};
                 var amount=new NumericUpDown{Minimum=-1000000,Maximum=1000000,DecimalPlaces=3,Font=Style.Font(15),
-                    Value=matched?Math.Max(-1000000m,Math.Min(1000000m,number)):list[0].Default};
+                    Value=matched?(decimal)Math.Max(-1000000d,Math.Min(1000000d,number)):(decimal)list[0].Default};
 
                 int top=90;
                 var valueCap=Caption("Hangi sayı veya değişken? (ör. 5 ya da sayi)",13,true,Style.Muted);
@@ -422,10 +425,10 @@ class Editor:Form {
                     amount.Visible=amountCap.Visible=amountShown;
                     valueCap.Visible=variable.Visible=asksValue && !adv;
                     ok.Enabled=adv || !(p.UsesNumber && amount.Value==0 && (p.Format.Contains("/ {n}") || p.Format.Contains("% {n}")));
-                    generated=adv?formula.Text.Trim():Engine.Generate(p,variable.Text,amount.Value,input.Text);
+                    generated=adv?formula.Text.Trim():Engine.Generate(p,variable.Text,(double)amount.Value,input.Text);
                     if(!adv){updatingFormula=true;formula.Text=generated;updatingFormula=false;}formula.Visible=adv;preview.Visible=!adv;hint.Visible=adv;
-                    big.Text=adv?"Kendi kuralın":Engine.Sentence(p,amount.Value);
-                    small.Text=!ok.Enabled?"Bölen sıfır olamaz. Başka bir sayı seç.":adv?"":Engine.Preview(b.Kind,generated,7m);
+                    big.Text=adv?"Kendi kuralın":Engine.Sentence(p,(double)amount.Value);
+                    small.Text=!ok.Enabled?"Bölen sıfır olamaz. Başka bir sayı seç.":adv?"":Engine.Preview(b.Kind,generated,7d);
                     hint.Text=adv?Engine.Help(b.Kind):"";
                     place();
                 };
@@ -513,17 +516,23 @@ class Editor:Form {
     const string Filter="Akış şeması (*.akis)|*.akis";
     bool Save(bool choose){
         string path=file;
-        if(path==null || choose)using(var d=new SaveFileDialog{Filter=Filter,DefaultExt="akis",AddExtension=true,FileName=file==null?"Akış şeması":Path.GetFileName(file)}){
+        if(path==null || choose)using(var d=new SaveFileDialog{Filter=Filter,DefaultExt="akis",AddExtension=true,FileName=file!=null?Path.GetFileName(file):String.IsNullOrWhiteSpace(untitled)?"Akış şeması":untitled}){
             if(d.ShowDialog(this)!=DialogResult.OK)return false;path=d.FileName;}
         try{board.Doc.Save(path);file=path;dirty=false;RefreshState();return true;}
         catch(Exception ex){Error("Şema kaydedilemedi.",ex);return false;}
     }
     void OpenFile(string path){
         if(!File.Exists(path))return;
-        try{var chart=Chart.Open(path);if(Confirm())LoadChart(chart,path,"");}
+        try{var chart=Formats.Load(path);if(Confirm()){if(Formats.IsNative(path))LoadChart(chart,path,"");else{LoadChart(chart,null,Path.GetFileNameWithoutExtension(path));dirty=true;RefreshState();}}}
         catch(Exception ex){Error("Şema açılamadı.",ex);}
     }
-    void OpenDialog(){using(var d=new OpenFileDialog{Filter=Filter})if(d.ShowDialog(this)==DialogResult.OK)OpenFile(d.FileName);}
+    void OpenDialog(){using(var d=new OpenFileDialog{Filter=Formats.OpenFilter})if(d.ShowDialog(this)==DialogResult.OK)OpenFile(d.FileName);}
+    void ExportFormat(string filter,string ext,string title){
+        if(board.Doc.Boxes.Count==0)return;
+        using(var d=new SaveFileDialog{Filter=filter,DefaultExt=ext,AddExtension=true,FileName=file==null?"Akış şeması":Path.GetFileNameWithoutExtension(file)}){
+            if(d.ShowDialog(this)==DialogResult.OK)try{Formats.Save(board.Doc,d.FileName);}catch(Exception ex){Error(title+" dosyası kaydedilemedi.",ex);}
+        }
+    }
     void ExportExe(){
         if(board.Doc.Boxes.Count==0)return;
         var issues=Engine.Problems(board.Doc);

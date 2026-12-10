@@ -61,16 +61,16 @@ static class LessonExamples {
     static string ShowWindow(Form f,IWin32Window owner,TextBox field,Box box,int y){
         var go=ButtonAt(f,"Devam et",367,y,DialogResult.OK);f.AcceptButton=go;
         f.CancelButton=ButtonAt(f,"Vazgeç",249,y,DialogResult.Cancel);
-        go.Click+=(s,e)=>{decimal value;if(!Engine.ReadsText(box) && !Engine.ReadNumber(field.Text,out value)){f.DialogResult=DialogResult.None;MessageBox.Show(f,"Geçerli bir sayı gir.");field.Focus();}};
+        go.Click+=(s,e)=>{double value;if(!Engine.ReadsText(box) && !Engine.ReadNumber(field.Text,out value)){f.DialogResult=DialogResult.None;MessageBox.Show(f,"Geçerli bir sayı gir.");field.Focus();}};
         return f.ShowDialog(owner)==DialogResult.OK?field.Text:null;
     }
-    public static string Function(Box box,Dictionary<string,decimal> numbers,Dictionary<string,string> texts){
+    public static string Function(Box box,Dictionary<string,double> numbers,Dictionary<string,string> texts){
         int type;if(!int.TryParse(box.ActionId,out type)||type<0||type>=Functions.Length)throw new FormatException("Fonksiyon şeklinden bir işlem seç.");
         string key=String.IsNullOrWhiteSpace(box.Rule)?"sonuc":box.Rule;Engine.CheckName(key);
         string[] a=(box.Settings??"").Split(';').Select(x=>x.Trim()).ToArray();
-        Func<int,decimal> num=i=>{if(i>=a.Length)throw new FormatException("Fonksiyonun girdileri eksik.");return Arithmetic.Value(a[i],numbers);};
+        Func<int,double> num=i=>{if(i>=a.Length)throw new FormatException("Fonksiyonun girdileri eksik.");return Arithmetic.Value(a[i],numbers);};
         string value;if(!texts.TryGetValue(a[0],out value))value=a[0].Trim('"');
-        decimal result=0;string output=null;
+        double result=0;string output=null;
         switch(type){
             case 0:result=Finite(Math.Pow((double)num(0),(double)num(1)));break;
             case 1:result=Finite(Math.Sqrt((double)num(0)));break;
@@ -85,29 +85,29 @@ static class LessonExamples {
         if(output!=null){texts[key]=output;numbers.Remove(key);}else{numbers[key]=result;texts.Remove(key);output=Engine.Number(result);}
         return key+" = "+output;
     }
-    static decimal Finite(double value){if(Double.IsNaN(value)||Double.IsInfinity(value))throw new FormatException("Bu sayı için işlem tanımlı değil.");return (decimal)value;}
-    static int Search(decimal[] items,decimal target,bool binary){
+    static double Finite(double value){if(Double.IsNaN(value)||Double.IsInfinity(value))throw new FormatException("Bu sayı için işlem tanımlı değil.");return (double)value;}
+    static int Search(double[] items,double target,bool binary){
         if(!binary)return Array.IndexOf(items,target);
         for(int i=1;i<items.Length;i++)if(items[i-1]>items[i])throw new FormatException("İkili arama için liste küçükten büyüğe sıralanmalı.");
         int lo=0,hi=items.Length-1;while(lo<=hi){int mid=lo+(hi-lo)/2;if(items[mid]==target)return mid;if(items[mid]<target)lo=mid+1;else hi=mid-1;}return -1;
     }
-    static void Swap(decimal[] a,int i,int j){decimal t=a[i];a[i]=a[j];a[j]=t;}
-    static void Sort(decimal[] a,int kind){
+    static void Swap(double[] a,int i,int j){double t=a[i];a[i]=a[j];a[j]=t;}
+    static void Sort(double[] a,int kind){
         if(a.Length>1000)throw new FormatException("En fazla 1.000 değer sırala.");
         if(kind==12){Quick(a,0,a.Length-1);return;}
-        if(kind==13){Merge(a,new decimal[a.Length],0,a.Length);return;}
+        if(kind==13){Merge(a,new double[a.Length],0,a.Length);return;}
         for(int i=0;i<a.Length;i++){
             if(kind==8){for(int j=0;j<a.Length-1-i;j++)if(a[j]>a[j+1])Swap(a,j,j+1);}
             else if(kind==9){int min=i;for(int j=i+1;j<a.Length;j++)if(a[j]<a[min])min=j;Swap(a,i,min);}
             else{for(int j=i;j>0 && a[j-1]>a[j];j--)Swap(a,j-1,j);}
         }
     }
-    static void Quick(decimal[] a,int l,int r){
-        if(l>=r)return;int i=l,j=r;decimal pivot=a[l+(r-l)/2];
+    static void Quick(double[] a,int l,int r){
+        if(l>=r)return;int i=l,j=r;double pivot=a[l+(r-l)/2];
         while(i<=j){while(a[i]<pivot)i++;while(a[j]>pivot)j--;if(i<=j)Swap(a,i++,j--);}
         Quick(a,l,j);Quick(a,i,r);
     }
-    static void Merge(decimal[] a,decimal[] tmp,int l,int r){
+    static void Merge(double[] a,double[] tmp,int l,int r){
         if(r-l<2)return;int mid=l+(r-l)/2;Merge(a,tmp,l,mid);Merge(a,tmp,mid,r);
         int i=l,j=mid;for(int k=l;k<r;k++)tmp[k]=(j>=r || (i<mid&&a[i]<=a[j]))?a[i++]:a[j++];
         Array.Copy(tmp,l,a,l,r-l);
@@ -118,10 +118,10 @@ static class LessonExamples {
     }
     public static Chart Factorial(){
         var d=new Chart();var s=d.Add(Shape.Start,0,0);s.Settings="sonuc=1";var i=d.Add(Shape.Data,0,105,"Bir tam sayı gir");i.Rule="n";i.ActionId="integer";
-        var valid=d.Add(Shape.Decision,0,220,"Sayı 0–27 arasında mı?");valid.Rule="n >= 0 && n <= 27";
+        var valid=d.Add(Shape.Decision,0,220,"Sayı 0–20 arasında mı?");valid.Rule="n >= 0 && n <= 20";
         var loop=d.Add(Shape.Loop,0,348,"n > 1");loop.Rule="n > 1";var p=d.Add(Shape.Process,248,348,"Sonucu n ile çarp");p.Rule="sonuc = sonuc * n";
         var dec=d.Add(Shape.Process,252,462,"n değerini azalt");dec.Rule="n = n - 1";var o=d.Add(Shape.Display,0,488,"Faktöriyeli yaz");o.Rule="Faktöriyel: {sonuc}";
-        var bad=d.Add(Shape.Display,-235,348,"Aralık dışında");bad.Rule="0 ile 27 arasında bir tam sayı gir.";var e=d.Add(Shape.End,0,620);
+        var bad=d.Add(Shape.Display,-235,348,"Aralık dışında");bad.Rule="0 ile 20 arasında bir tam sayı gir.";var e=d.Add(Shape.End,0,620);
         d.Link(s,i,"");d.Link(i,valid,"");d.Link(valid,loop,"Evet");d.Link(valid,bad,"Hayır");d.Link(bad,e,"");d.Link(loop,p,"Evet");d.Link(p,dec,"");d.Link(dec,loop,"");d.Link(loop,o,"Hayır");d.Link(o,e,"");return d;
     }
     public static string Test(Chart chart,string supplied,string expected){
