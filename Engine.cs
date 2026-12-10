@@ -41,15 +41,15 @@ class Arithmetic {
         depth--;return value;
     }
     static int FindOperator(string text,string token){
-        int depth=0;bool quote=false;
-        for(int i=0;i<text.Length;i++){char c=text[i];if(c=='"')quote=!quote;
-            if(quote)continue;if(c=='(')depth++;if(c==')')depth--;
+        int depth=0;char quote='\0';
+        for(int i=0;i<text.Length;i++){char c=text[i];if((c=='"'||c=='\'') && (quote=='\0'||quote==c)){quote=quote=='\0'?c:'\0';continue;}
+            if(quote!='\0')continue;if(c=='(')depth++;if(c==')')depth--;
             if(depth==0 && String.CompareOrdinal(text,i,token,0,token.Length)==0 && text.Length-i>=token.Length)return i;}
         return -1;
     }
     static string Unwrap(string text){
         if(text.Length<2||text[0]!='('||text[text.Length-1]!=')')return text;
-        int depth=0;bool quote=false;for(int i=0;i<text.Length;i++){char c=text[i];if(c=='"')quote=!quote;if(quote)continue;if(c=='(')depth++;if(c==')' && --depth==0)return i==text.Length-1?text.Substring(1,i-1):text;}return text;
+        int depth=0;char quote='\0';for(int i=0;i<text.Length;i++){char c=text[i];if((c=='"'||c=='\'') && (quote=='\0'||quote==c)){quote=quote=='\0'?c:'\0';continue;}if(quote!='\0')continue;if(c=='(')depth++;if(c==')' && --depth==0)return i==text.Length-1?text.Substring(1,i-1):text;}return text;
     }
     static readonly Regex ParityCall=new Regex(@"^(?<name>tekmi|ciftmi)\((?<value>.*)\)$",RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     static readonly Regex OldParity=new Regex(@"^(?<value>[\p{L}_][\p{L}\p{Nd}_]*|[-+]?\d+(?:[.,]\d+)?)\s*%\s*2\s*(?<op>==|=|!=|<>)\s*(?<remainder>[01])$");
@@ -66,7 +66,7 @@ class Arithmetic {
         return Condition(condition,variables,strings,0);
     }
     static bool TryText(string operand,Dictionary<string,string> strings,out string text){
-        if(operand.Length>=2 && operand[0]=='"' && operand[operand.Length-1]=='"'){text=operand.Substring(1,operand.Length-2);return true;}
+        if(operand.Length>=2 && (operand[0]=='"'||operand[0]=='\'') && operand[operand.Length-1]==operand[0]){text=operand.Substring(1,operand.Length-2);return true;}
         text=null;return strings!=null && strings.TryGetValue(operand,out text);
     }
     static bool Condition(string test,Dictionary<string,decimal> vars,Dictionary<string,string> strings,int depth){
@@ -98,6 +98,31 @@ class Arithmetic {
     }
 }
 class Engine {
+    static readonly Regex Assignment = new Regex(@"^\s*(?<name>[\p{L}_][\p{L}\p{Nd}_]*)\s*(?<op><<=|>>=|&=|\|=|\^=|\+=|-=|\*=|/=|%=|=)\s*(?<expr>.+?)\s*$");
+    static readonly Regex Increment = new Regex(@"^\s*(?:(?<pre>\+\+|--)\s*(?<first>[\p{L}_][\p{L}\p{Nd}_]*)|(?<second>[\p{L}_][\p{L}\p{Nd}_]*)\s*(?<post>\+\+|--))\s*$");
+    static long Whole(decimal value){if(value!=decimal.Truncate(value)||value<long.MinValue||value>long.MaxValue)throw new FormatException("Bit işlemleri için 64 bit aralığında tam sayı gerekir.");return (long)value;}
+    static string ApplyAssignments(string rule,Dictionary<string,decimal> numbers,Dictionary<string,string> texts){
+        var staged=new Dictionary<string,decimal>(numbers,StringComparer.OrdinalIgnoreCase);
+        var changed=new List<string>();
+        var statements=rule.Split(new[]{';','\n','\r'},StringSplitOptions.RemoveEmptyEntries);
+        if(statements.Length==0)throw new FormatException("Bir işlem yaz. Örnek: sayi += 5");
+        foreach(var raw in statements){
+            string statement=raw.Trim();if(statement.Length==0)continue;
+            var inc=Increment.Match(statement);string name,op,expression;
+            if(inc.Success){name=inc.Groups["first"].Success?inc.Groups["first"].Value:inc.Groups["second"].Value;op=(inc.Groups["pre"].Success?inc.Groups["pre"].Value:inc.Groups["post"].Value)=="++"?"+=":"-=";expression="1";}
+            else{var match=Assignment.Match(statement);if(!match.Success)throw new FormatException("İşlem anlaşılamadı: "+statement+". Örnek: sayi = 3 veya sayi += 5");name=match.Groups["name"].Value;op=match.Groups["op"].Value;expression=match.Groups["expr"].Value;}
+            CheckName(name);decimal value=Arithmetic.Value(expression,staged), old;
+            if(op!="="){
+                if(!staged.TryGetValue(name,out old))throw new FormatException("Tanımsız değişken: "+name);
+                switch(op){case "+=":value=old+value;break;case "-=":value=old-value;break;case "*=":value=old*value;break;case "/=":if(value==0)throw new DivideByZeroException();value=old/value;break;case "%=":if(value==0)throw new DivideByZeroException();value=old%value;break;
+                    case "&=":value=Whole(old)&Whole(value);break;case "|=":value=Whole(old)|Whole(value);break;case "^=":value=Whole(old)^Whole(value);break;
+                    case "<<=":case ">>=":long bits=Whole(old),count=Whole(value);if(count<0||count>63)throw new FormatException("Kaydırma miktarı 0 ile 63 arasında olmalı.");value=op=="<<="?bits<<(int)count:bits>>(int)count;break;}
+            }
+            staged[name]=value;if(!changed.Contains(name,StringComparer.OrdinalIgnoreCase))changed.Add(name);
+        }
+        foreach(string name in changed){numbers[name]=staged[name];texts.Remove(name);}
+        return String.Join(", ",changed.Select(name=>name+" = "+Number(staged[name])).ToArray());
+    }
     public readonly Chart Model;
     public Box Current;
     public Edge Last;
@@ -131,7 +156,7 @@ class Engine {
         if(IsBranch(k))return "Örnek: sayi % 2 == 0. Okları Evet ve Hayır olarak etiketle. Program koşulu hesaplayıp doğru oku seçer.";
         if(k==Shape.Data||k==Shape.ManualInput)return "Örnek: puan. Boş bırakırsan girilen sayı, sayi değişkenine kaydedilir.";
         if(k==Shape.Display)return "Örnek: Sonuç = {toplam} ya da Sonuç = {sayi} * 2. Boş bırakırsan şeklin üzerindeki metin gösterilir.";
-        return "Örnek: toplam = sayi * 2 + 1. Boş bırakırsan bu adım doğrudan sonraki şekle geçer.";
+        return "Örnek: sayi += 5; sayi *= 2 veya sayi++. Birden fazla işlemi ; ile ayır.";
     }
     public static void CheckName(string name){if(!Regex.IsMatch(name,@"^[\p{L}_][\p{L}\p{Nd}_]*$"))throw new FormatException("Değişken adı harf veya alt çizgi ile başlamalı, boşluk içermemeli.");}
 
@@ -303,9 +328,18 @@ class Engine {
         if(node.ActionId=="store"){decimal v;if(!Variables.TryGetValue("sayi",out v))throw new FormatException("Önce sayi değişkenine bir değer ver.");Variables["kayit"]=v;log+=" → kayit = "+Number(v);}
         if(node.ActionId=="read"){decimal v;if(!Variables.TryGetValue("kayit",out v))throw new FormatException("Önce bu çalıştırmada bir değer sakla.");Variables["sayi"]=v;log+=" → sayi = "+Number(v);}
         if(node.ActionId=="log")log="Not → "+node.Label;
-        if(node.Kind==Shape.End){Steps++;Finished=true;return log;}
         string rule=(node.Rule??"").Trim();Edge next=null;
         try{
+        if(node.ActionId=="customMessage" || node.ActionId=="customLog"){
+            string message=node.Rule??"";
+            message=Regex.Replace(message,@"\{([^{}]+)\}",m=>{string value;return TextValues.TryGetValue(m.Groups[1].Value.Trim(),out value)?value:Number(Arithmetic.Value(m.Groups[1].Value,Variables));});
+            if(node.ActionId=="customMessage"){LatestOutput=message;log="Çıktı → "+message;}else log="Not → "+message;
+        }
+        if(node.ActionId=="customRule"){
+            if(rule.Length==0)throw new FormatException("Özel işlem boş. Örnek: sayi += 5");
+            log+=" → "+ApplyAssignments(rule,Variables,TextValues);
+        }
+        if(node.Kind==Shape.End){Steps++;Finished=true;return log;}
         if(IsBranch(node.Kind)){
             var yes=exits.Where(e=>IsYes(e.Label)).ToList();
             var no=exits.Where(e=>IsNo(e.Label)).ToList();
@@ -316,10 +350,12 @@ class Engine {
             if(exits.Count>1)throw new FormatException("Bu şekilden birden fazla ok çıkıyor. Dallanma için karar şekli ekle.");
             next=exits.FirstOrDefault();
             if(node.Kind==Shape.Start && !String.IsNullOrWhiteSpace(node.Settings)){
-                foreach(string item in node.Settings.Split(new[]{';','\n'},StringSplitOptions.RemoveEmptyEntries)){
+                string settings=node.Settings;
+                if(settings.IndexOf('=')<0 && settings.IndexOf(';')<0 && settings.IndexOf('\n')<0)settings=settings.Replace(',',';');
+                foreach(string item in settings.Split(new[]{';','\n'},StringSplitOptions.RemoveEmptyEntries)){
                     var kv=item.Split(new[]{'='},2);string name=kv[0].Trim();CheckName(name);
                     if(kv.Length==1){Variables[name]=0;continue;}
-                    string initial=kv[1].Trim();if(initial.Length>=2 && initial[0]=='"' && initial[initial.Length-1]=='"')TextValues[name]=initial.Substring(1,initial.Length-2);
+                    string initial=kv[1].Trim();if(initial.Length>=2 && (initial[0]=='"'||initial[0]=='\'') && initial[initial.Length-1]==initial[0])TextValues[name]=initial.Substring(1,initial.Length-2);
                     else Variables[name]=Arithmetic.Value(initial,Variables);
                 }
             }
@@ -333,8 +369,7 @@ class Engine {
                 LatestOutput=Regex.Replace(text,@"\{([^{}]+)\}",m=>{string v;return TextValues.TryGetValue(m.Groups[1].Value.Trim(),out v)?v:Number(Arithmetic.Value(m.Groups[1].Value,Variables));});
                 if(TextValues.Count==0)LatestOutput=EvaluateTail(LatestOutput,Variables);log="Çıktı → "+LatestOutput;}
             else if((node.Kind==Shape.Process||node.Kind==Shape.Preparation||node.Kind==Shape.Subprocess||node.Kind==Shape.ManualWork) && rule.Length>0){
-                int index=rule.IndexOf('=');if(index<1)throw new FormatException(NumberOnly.IsMatch(rule)?"'"+rule+"' tek başına hesaplama değil. 'sonuç = "+rule+"' yaz.":"Hesaplamada '=' yok. Örnek: sonuç = sayı * 2");
-                string name=rule.Substring(0,index).Trim();CheckName(name);decimal value=Arithmetic.Value(rule.Substring(index+1),Variables);Variables[name]=value;TextValues.Remove(name);log+=" → "+name+" = "+Number(value);}
+                log+=" → "+ApplyAssignments(rule,Variables,TextValues);}
         }
         }catch(Exception ex){
             if(!(ex is FormatException) && !(ex is OverflowException) && !(ex is DivideByZeroException))throw;

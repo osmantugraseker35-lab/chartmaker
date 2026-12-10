@@ -23,7 +23,7 @@ class Editor:Form {
     string file;
     string untitled="Tek mi, çift mi?";
     bool dirty;
-    static Color Dark=Color.FromArgb(28,49,51), Light=Color.FromArgb(243,246,245);
+    static Color Dark=Color.FromArgb(28,49,51), Light=Color.FromArgb(239,242,252);
     static Chart clip;
 
     static Label Caption(string text,int size,bool bold,Color color){
@@ -31,7 +31,7 @@ class Editor:Form {
     }
     Button ButtonFor(string text,Action action,int width,Color bg,Color fg,string tip){
         var b=new Button{Text=text,Width=width,Height=34,FlatStyle=FlatStyle.Flat,BackColor=bg,ForeColor=fg,Font=Style.Font(13,true),Cursor=Cursors.Hand,UseVisualStyleBackColor=false,Margin=new Padding(3,0,3,0)};
-        b.FlatAppearance.BorderSize=0;b.FlatAppearance.BorderColor=bg;b.Click+=(s,e)=>action();tips.SetToolTip(b,tip);return b;
+        b.FlatAppearance.BorderSize=0;b.FlatAppearance.BorderColor=bg;b.FlatAppearance.MouseOverBackColor=ControlPaint.Light(bg,0.12f);b.FlatAppearance.MouseDownBackColor=ControlPaint.Dark(bg,0.08f);b.Click+=(s,e)=>action();tips.SetToolTip(b,tip);return b;
     }
     static void Put(Control parent,Control child,int x,int y,int w,int h){child.SetBounds(x,y,w,h);parent.Controls.Add(child);}
     static Image Glyph(Shape shape){
@@ -57,11 +57,11 @@ class Editor:Form {
         var screen=Screen.PrimaryScreen.WorkingArea;
         ClientSize=new Size(Math.Min(1240,screen.Width-32),Math.Min(790,screen.Height-58));
 
-        var top=new Panel{Dock=DockStyle.Top,Height=62,BackColor=Dark};
+        var top=new Panel{Dock=DockStyle.Top,Height=68,BackColor=Dark};
         var brand=Caption("flowchartmakerots",21,true,Color.White);Put(top,brand,17,6,245,28);
         Put(top,Caption("Made by Osman Tuğra Şeker",12,false,Color.FromArgb(205,224,220)),18,34,244,18);
         var files=new FlowLayoutPanel{Dock=DockStyle.Right,Width=390,Padding=new Padding(0,14,0,0),WrapContents=false};
-        files.Controls.Add(ButtonFor("▶  Çalıştır",()=>RunChart(true,false),95,Color.FromArgb(177,238,207),Dark,"Şemayı çalıştır (F5)"));
+        files.Controls.Add(ButtonFor("▶  Çalıştır",()=>RunChart(true,false),95,Color.FromArgb(133,239,208),Dark,"Şemayı çalıştır (F5)"));
         files.Controls.Add(ButtonFor("Adım adım",()=>RunChart(false,false),92,Color.FromArgb(52,78,78),Color.White,"Birer adım ilerle (F10)"));
 
         var menu=new ContextMenuStrip();
@@ -86,34 +86,57 @@ class Editor:Form {
         files.Controls.Add(ButtonFor("Kaydet",()=>Save(false),84,Color.FromArgb(52,78,78),Color.White,"Şemayı kaydet (Ctrl+S)"));
         top.Controls.Add(files);
 
-        var bottom=new Panel{Dock=DockStyle.Bottom,Height=34,BackColor=Color.FromArgb(237,242,239)};
+        var bottom=new Panel{Dock=DockStyle.Bottom,Height=34,BackColor=Color.FromArgb(234,238,250)};
         guide=Caption("",12,false,Style.Muted);guide.Dock=DockStyle.Fill;guide.Padding=new Padding(14,0,0,0);
         counts=Caption("",12,true,Style.Muted);counts.Width=176;counts.Dock=DockStyle.Right;counts.TextAlign=ContentAlignment.MiddleCenter;
         bottom.Controls.Add(guide);bottom.Controls.Add(counts);
 
-        var rail=new Panel{Dock=DockStyle.Left,Width=220,BackColor=Color.White};
-        var side=new Panel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=Color.White};
-        var links=new Panel{Dock=DockStyle.Bottom,Height=84,BackColor=Color.White};rail.Controls.Add(side);rail.Controls.Add(links);
+        var rail=new Panel{Dock=DockStyle.Left,Width=220,BackColor=Color.FromArgb(248,249,255)};
+        var side=new Panel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=Color.FromArgb(248,249,255)};
+        var links=new Panel{Dock=DockStyle.Bottom,Height=84,BackColor=Color.FromArgb(248,249,255)};rail.Controls.Add(side);rail.Controls.Add(links);
         Put(side,Caption("Şekiller",16,true,Style.Ink),16,12,180,26);
         var palette=new[]{Shape.Start,Shape.End,Shape.Process,Shape.Decision,Shape.Data,Shape.ManualInput,Shape.Display,Shape.Document,Shape.Database,Shape.Preparation,Shape.Subprocess,Shape.Delay,Shape.Connector,Shape.ManualWork,Shape.OffPage,Shape.Note,Shape.Loop,Shape.Function,Shape.Window};
-        var extra=new Panel{Visible=false};Put(side,extra,15,329,183,(palette.Length-5)*48);
-        for(int i=0;i<palette.Length;i++){
-            Shape k=palette[i];
-            var button=ButtonFor(Style.Bilingual(k),()=>{board.Add(k);EditLabel();board.Focus();},166,Light,Style.Ink,"Şemaya ekle");
-            button.Image=Glyph(k);button.ImageAlign=ContentAlignment.MiddleLeft;button.TextAlign=ContentAlignment.MiddleLeft;
-            button.TextImageRelation=TextImageRelation.ImageBeforeText;button.Padding=new Padding(7,0,0,0);
-            if(i<5)Put(side,button,15,48+i*48,183,45);else Put(extra,button,0,(i-5)*48,183,45);
+        var favorites=new List<Shape>();
+        string favoritesPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"flowchartmakerots","favorites.txt");
+        try { if(File.Exists(favoritesPath)) foreach(string name in File.ReadAllLines(favoritesPath)){Shape kind;if(Enum.TryParse<Shape>(name,out kind) && palette.Contains(kind) && !favorites.Contains(kind))favorites.Add(kind);} } catch(IOException){} catch(UnauthorizedAccessException){}
+        var rows=new Dictionary<Shape,Panel>();
+        var stars=new Dictionary<Shape,Button>();
+        Action arrange=delegate {
+            int scrollY=-side.AutoScrollPosition.Y;
+            side.AutoScrollPosition=Point.Empty;
+            int row=0;
+            foreach(Shape kind in favorites.Concat(palette.Where(k=>!favorites.Contains(k)))){
+                rows[kind].Top=48+row++*48;
+                stars[kind].Text=favorites.Contains(kind)?"★":"☆";
+                stars[kind].ForeColor=favorites.Contains(kind)?Color.FromArgb(190,125,0):Style.Muted;
+            }
+            side.AutoScrollMinSize=new Size(0,48+palette.Length*48+8);
+            side.AutoScrollPosition=new Point(0,scrollY);
+        };
+        foreach(Shape k in palette){
+            Shape kind=k;
+            var row=new Panel{BackColor=Light};
+            var button=ButtonFor(Style.Bilingual(kind),()=>{board.Add(kind);EditLabel();board.Focus();},147,Light,Style.Ink,"Şemaya ekle");
+            button.Image=Glyph(kind);button.ImageAlign=ContentAlignment.MiddleLeft;button.TextAlign=ContentAlignment.MiddleLeft;
+            button.TextImageRelation=TextImageRelation.ImageBeforeText;button.Padding=new Padding(3,0,0,0);
+            var star=ButtonFor("☆",delegate{},30,Light,Style.Muted,"Favorilere ekle veya çıkar");
+            star.Font=Style.Font(20,true);
+            star.Click+=(sender,args)=>{
+                if(favorites.Contains(kind))favorites.Remove(kind);else favorites.Add(kind);
+                try{Directory.CreateDirectory(Path.GetDirectoryName(favoritesPath));File.WriteAllLines(favoritesPath,favorites.Select(x=>x.ToString()).ToArray());}catch(IOException){}catch(UnauthorizedAccessException){}
+                arrange();
+            };
+            Put(row,button,0,0,148,45);Put(row,star,149,0,34,45);
+            Put(side,row,15,48,183,45);rows[kind]=row;stars[kind]=star;
         }
-        var more=ButtonFor("Diğer şekiller  ▾",delegate{},183,Color.White,Style.Accent,"Kalan şekilleri göster");
-        more.Click+=(sender,args)=>{extra.Visible=!extra.Visible;more.Text=extra.Visible?"Diğer şekiller  ▴":"Diğer şekiller  ▾";if(!extra.Visible)side.AutoScrollPosition=Point.Empty;else side.ScrollControlIntoView(extra.Controls[0]);};
-        Put(side,more,15,290,183,34);
+        arrange();
         Put(links,Caption("Bağlantılar",16,true,Style.Ink),16,4,180,24);
         connect=ButtonFor("Okla bağla",()=>{board.LinkMode(!board.Linking);board.Focus();},166,Light,Style.Ink,"İlk şekle, sonra hedef şekle tıkla (B)");
         erase=ButtonFor("Ok sil",()=>{board.EraseMode();board.Focus();},183,Light,Style.Ink,"Silmek istediğin oka veya şekle tıkla");
         Put(links,connect,15,35,89,34);Put(links,erase,109,35,89,34);
 
 
-        var body=new Panel{Dock=DockStyle.Fill,Padding=new Padding(1,0,0,0),BackColor=Color.FromArgb(218,227,222)};
+        var body=new Panel{Dock=DockStyle.Fill,Padding=new Padding(1,0,0,0),BackColor=Color.FromArgb(216,224,244)};
         var tools=new Panel{Dock=DockStyle.Top,Height=54,BackColor=Color.White};
         title=Caption("",16,true,Style.Ink);title.Dock=DockStyle.Fill;title.Padding=new Padding(15,0,0,0);
         var rightTools=new FlowLayoutPanel{Dock=DockStyle.Right,Width=244,WrapContents=false,Padding=new Padding(0,10,0,0)};
@@ -233,7 +256,7 @@ class Editor:Form {
             };
             list.SelectedIndexChanged+=(s,e)=>{if(list.SelectedIndex>=0)index=list.SelectedIndex;};
             list.DoubleClick+=(s,e)=>edit();
-            var fix=ButtonFor("Şekli düzenle",edit,116,Color.FromArgb(177,238,207),Dark,"Seçili sorunun şeklini aç");
+            var fix=ButtonFor("Şekli düzenle",edit,116,Color.FromArgb(133,239,208),Dark,"Seçili sorunun şeklini aç");
             var anyway=ButtonFor("Yine de çalıştır",()=>{d.DialogResult=DialogResult.OK;d.Close();RunNow(auto,demo);},128,Light,Style.Ink,"Kuralları atlayıp çalıştır");
             var close=ButtonFor("Kapat",()=>{d.DialogResult=DialogResult.Cancel;d.Close();},80,Light,Style.Ink,"Kapat");
             Put(d,fix,18,332,116,32);Put(d,anyway,142,332,128,32);Put(d,close,462,332,80,32);
@@ -336,6 +359,8 @@ class Editor:Form {
             var outputMode=new CheckBox{Text="Çıktı olarak kullan",Checked=varName && b.DataOutput};
             var formula=new TextBox{Text=b==null?"":(b.Rule??""),Font=Style.Font(13)};
             string generated="",action=b==null?"":b.ActionId??"";
+            bool customAction=b!=null && !presets && !delay && !varName;
+            bool customActionVisible=false;
             if(presets){
                 int picked;decimal number;string variableName;
                 bool matched=Engine.MatchPreset(b.Kind,b.Rule??"",b.Label??"",out picked,out number,out variableName);
@@ -378,7 +403,7 @@ class Editor:Form {
                 Put(d,advanced,15,0,300,22);Put(d,hint,15,0,404,44);
                 Put(d,cancel,224,0,90,32);Put(d,ok,327,0,92,32);
 
-                bool amountShown=false;
+                bool amountShown=false; string customDraft=formula.Text; bool updatingFormula=false;
                 Action place=delegate{
                     int previewTop=top+(amountShown?64:8);
                     preview.Top=formula.Top=previewTop;
@@ -398,7 +423,7 @@ class Editor:Form {
                     valueCap.Visible=variable.Visible=asksValue && !adv;
                     ok.Enabled=adv || !(p.UsesNumber && amount.Value==0 && (p.Format.Contains("/ {n}") || p.Format.Contains("% {n}")));
                     generated=adv?formula.Text.Trim():Engine.Generate(p,variable.Text,amount.Value,input.Text);
-                    if(!adv)formula.Text=generated;formula.Visible=adv;preview.Visible=!adv;hint.Visible=adv;
+                    if(!adv){updatingFormula=true;formula.Text=generated;updatingFormula=false;}formula.Visible=adv;preview.Visible=!adv;hint.Visible=adv;
                     big.Text=adv?"Kendi kuralın":Engine.Sentence(p,amount.Value);
                     small.Text=!ok.Enabled?"Bölen sıfır olamaz. Başka bir sayı seç.":adv?"":Engine.Preview(b.Kind,generated,7m);
                     hint.Text=adv?Engine.Help(b.Kind):"";
@@ -407,8 +432,8 @@ class Editor:Form {
                 input.TextChanged+=(s,e)=>sync();presetBox.SelectedIndexChanged+=(s,e)=>sync();
                 variable.TextChanged+=(s,e)=>sync();
                 amount.ValueChanged+=(s,e)=>sync();
-                advanced.CheckedChanged+=(s,e)=>sync();
-                formula.TextChanged+=(s,e)=>sync();
+                advanced.CheckedChanged+=(s,e)=>{if(advanced.Checked){updatingFormula=true;formula.Text=customDraft;updatingFormula=false;}else customDraft=formula.Text;sync();};
+                formula.TextChanged+=(s,e)=>{if(!updatingFormula && advanced.Checked)customDraft=formula.Text;sync();};
                 sync();
             }else{
                 Put(d,input,15,17,404,56);
@@ -435,22 +460,33 @@ class Editor:Form {
                 else if(b.Kind==Shape.Start){names=new[]{"Akışı başlat","Sayıyı sıfırdan başlat","Başlangıç mesajı göster"};ids=new[]{"","zero","message"};}
                 else if(b.Kind==Shape.End){names=new[]{"Akışı bitir","Bitiş mesajı göster"};ids=new[]{"","message"};}
                 else{names=new[]{"Sonraki adıma geç","Şeklin metnini ekranda göster","Metni çalışma günlüğüne yaz"};ids=new[]{"","message","log"};}
+                if(customAction){names=names.Concat(new[]{"Kendi mesajımı ekranda göster","Kendi notumu günlüğe yaz","Kendi işlemimi yazacağım"}).ToArray();ids=ids.Concat(new[]{"customMessage","customLog","customRule"}).ToArray();}
                 int row=rule?206:88;Put(d,Caption("Ne yapsın?",14,true,Style.Ink),15,row,404,22);Put(d,choices,15,row+23,404,27);
                 choices.Items.AddRange(names);
                 int pick=Array.IndexOf(ids,delay?Engine.Number(seconds.Value):varName?formula.Text:action);
                 if(varName && action=="text")pick=1;if(varName && action=="integer")pick=2;
                 if(varName && (pick<0 || formula.Text.Length==0 || (outputMode.Checked && formula.Text!="{sayi}")))pick=ids.Length-1;
                 bool changing=false;choices.SelectedIndex=Math.Max(0,pick);
+                var customLabel=Caption("Gösterilecek metin",13,true,Style.Muted);
+                if(customAction){Put(d,customLabel,15,149,404,20);formula.Multiline=true;Put(d,formula,15,171,404,60);}
+                Action showCustom=delegate{
+                    if(!customAction)return;
+                    customActionVisible=action=="customMessage"||action=="customLog"||action=="customRule";
+                    formula.Visible=customLabel.Visible=customActionVisible;
+                    customLabel.Text=action=="customRule"?"İşlem (ör. sayi += 5; sonuc = sayi * 2)":action=="customLog"?"Günlüğe yazılacak metin":"Ekranda gösterilecek metin";
+                    int y=customActionVisible?246:149;cancel.Top=ok.Top=y;d.ClientSize=new Size(435,y+50);
+                };
                 choices.SelectedIndexChanged+=(sender,args)=>{changing=true;string id=ids[choices.SelectedIndex];
                     if(delay && id!="")seconds.Value=decimal.Parse(id);
                     else if(varName && id!=""){action=id=="metin"?"text":id=="tam"?"integer":"";outputMode.Checked=id=="{sayi}";formula.Text=id=="tam"?"sayi":id;}
                     else if(!delay && !varName)action=id;
-                    changing=false;};
+                    changing=false;showCustom();};
                 seconds.ValueChanged+=(sender,args)=>{if(!changing && delay)choices.SelectedIndex=Math.Max(0,Array.IndexOf(ids,Engine.Number(seconds.Value)));};
                 formula.TextChanged+=(sender,args)=>{if(!changing && varName)choices.SelectedIndex=ids.Length-1;};
                 outputMode.CheckedChanged+=(sender,args)=>{if(!changing && varName)choices.SelectedIndex=ids.Length-1;};
+                showCustom();
             }
-            if(!presets){int y=b==null?101:rule?271:149;Put(d,cancel,224,y,90,32);Put(d,ok,327,y,92,32);d.ClientSize=new Size(435,y+50);}
+            if(!presets){int y=b==null?101:rule?271:customActionVisible?246:149;Put(d,cancel,224,y,90,32);Put(d,ok,327,y,92,32);d.ClientSize=new Size(435,y+50);}
             d.AcceptButton=ok;d.CancelButton=cancel;
             d.Shown+=(s,e)=>{input.Focus();input.SelectAll();};
             if(d.ShowDialog(this)==DialogResult.OK){
@@ -459,7 +495,7 @@ class Editor:Form {
                 if(presets && input.Text==old && (old==Style.Bilingual(b.Kind) || old==b.Rule))value=newRule;
                 bool changed=(b!=null && action!=(b.ActionId??"")) || value!=old || (delay && seconds.Value!=b.DelaySeconds) || (varName && outputMode.Checked!=b.DataOutput) || (b!=null && !delay && newRule!=(b.Rule??""));
                 if(changed)board.Modify(delegate{
-                    if(b!=null){b.ActionId=action;b.Label=value;if(delay)b.DelaySeconds=seconds.Value;else if(rule)b.Rule=newRule;if(varName)b.DataOutput=outputMode.Checked;}
+                    if(b!=null){b.ActionId=action;b.Label=value;if(delay)b.DelaySeconds=seconds.Value;else if(rule||customAction)b.Rule=newRule;if(varName)b.DataOutput=outputMode.Checked;}
                     else edge.Label=value;
                 });
             }

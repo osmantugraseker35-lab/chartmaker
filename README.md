@@ -4,13 +4,11 @@ Windows için Türkçe akış şeması düzenleyicisi. Akış çiz, adım adım 
 
 ## Windows x64 sürümünü indir
 
-Ana dosya listesindeki [flowchartmakerots.exe](https://github.com/osmantugraseker35-lab/flowchartmaker/raw/refs/heads/main/flowchartmakerots.exe) dosyasını indirip çalıştır. EXE, .NET çalışma zamanını içerir. [GitHub Actions](https://github.com/osmantugraseker35-lab/flowchartmaker/actions/workflows/windows.yml) üzerinde ayrıca ZIP paketi vardır.
-
-Güncel EXE hem ana dizinde hem Actions paketindedir.
+En güncel sürümü [GitHub Actions](https://github.com/osmantugraseker35-lab/flowchartmaker/actions/workflows/windows.yml) sayfasında son başarılı çalıştırmanın **flowchartmakerots-win-x64** paketinden indir. Ana dizindeki EXE önceki sürümdür. EXE .NET çalışma zamanını içerir.
 
 ## Kullanım
 
-- **Diğer şekiller** panelinde Döngü, Fonksiyon ve Pencere var. Şekle çift tıklayıp **Ne yapsın?** menüsünü aç.
+- Şekiller panelinde Döngü, Fonksiyon ve Pencere var; yıldız ile favori seçebilirsin. Şekle çift tıklayıp **Ne yapsın?** menüsünü aç.
 - **Dosya → Şablonlar** bölümünde faktöriyel, iki arama ve beş sıralama örneği var.
 - **Dosya → Test senaryoları** gerçek çıktıyı beklenen sonuçla karşılaştırır.
 - Tuvali kaydırmak için boş alanda sol tuşla sürükle. Birden fazla şekil seçmek için **Ctrl** ile boş alanda sürükle.

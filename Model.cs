@@ -308,6 +308,8 @@ static class Style {
     public static void Detail(Graphics g, Pen pen, Shape shape, RectangleF r) {
         float pad = r.Width * .085f;
         if (shape == Shape.Subprocess) { g.DrawLine(pen, r.X + pad, r.Y, r.X + pad, r.Bottom); g.DrawLine(pen, r.Right - pad, r.Y, r.Right - pad, r.Bottom); }
+        if (shape == Shape.Function) { g.DrawLine(pen,r.X+pad,r.Y,r.X+pad,r.Bottom); g.DrawLine(pen,r.Right-pad,r.Y,r.Right-pad,r.Bottom); }
+        if (shape == Shape.Window) { float header=Math.Min(r.Height*.22f,14);g.DrawLine(pen,r.X,r.Y+header,r.Right,r.Y+header); }
         if (shape == Shape.Database) g.DrawArc(pen, r.X, r.Y, r.Width, r.Height * .31f, 0, 180);
         if (shape == Shape.Note) { float f = Math.Min(18, r.Height * .28f); g.DrawLine(pen, r.Right - f, r.Y, r.Right - f, r.Y + f); g.DrawLine(pen, r.Right - f, r.Y + f, r.Right, r.Y + f); }
     }

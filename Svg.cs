@@ -133,10 +133,15 @@ static class Svg {
             Color fill = (b.Fill!=-1 || b.WhiteFill) ? Color.FromArgb(b.Fill) : Style.Fill[k];
             Color line = b.Stroke!=-1 ? Color.FromArgb(b.Stroke) : Style.Line[k];
             sb.Append(Body(b.Kind, b.Bounds())).Append(" fill=\"").Append(Hex(fill)).Append("\" stroke=\"").Append(Hex(line)).Append("\" stroke-width=\"1.6\" stroke-linejoin=\"round\"/>\n");
-            if (b.Kind == Shape.Subprocess) {
+            if (b.Kind == Shape.Subprocess || b.Kind == Shape.Function) {
                 float pad = b.Bounds().Width * .085f;
                 sb.Append("<path d=\"M").Append(N(b.Bounds().X + pad)).Append(',').Append(N(b.Bounds().Y)).Append(" L").Append(N(b.Bounds().X + pad)).Append(',').Append(N(b.Bounds().Bottom))
                   .Append(" M").Append(N(b.Bounds().Right - pad)).Append(',').Append(N(b.Bounds().Y)).Append(" L").Append(N(b.Bounds().Right - pad)).Append(',').Append(N(b.Bounds().Bottom))
+                  .Append("\" stroke=\"").Append(Hex(line)).Append("\" stroke-width=\"1.6\" fill=\"none\"/>\n");
+            }
+            if (b.Kind == Shape.Window) {
+                float y = b.Bounds().Y + Math.Min(b.Bounds().Height * .22f,14);
+                sb.Append("<path d=\"M").Append(N(b.Bounds().X)).Append(',').Append(N(y)).Append(" L").Append(N(b.Bounds().Right)).Append(',').Append(N(y))
                   .Append("\" stroke=\"").Append(Hex(line)).Append("\" stroke-width=\"1.6\" fill=\"none\"/>\n");
             }
             if (b.Kind == Shape.Database) {
