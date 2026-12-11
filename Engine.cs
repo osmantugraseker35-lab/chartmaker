@@ -66,7 +66,7 @@ class Arithmetic {
             case "log10":if(v<=0)throw new MathError("Logaritma için pozitif sayı gerekir.");return Math.Log10(d);
             case "exp":return Math.Pow(2.71828182845905,d); // e with Flowgorithm's 15 digits: it has no Exp, so the file writes e ^ x
             case "random":if(v<1)throw new FormatException("random(n) için n en az 1 olmalı.");return Dice.Next((int)Math.Min(v,int.MaxValue));
-            default:throw new FormatException("Tanımsız değişken: "+name);
+            default:throw new FormatException("Tanımsız fonksiyon: "+name+"()");
         }
     }
     static bool IsConversion(string name){string n=name.ToLowerInvariant();return n=="tointeger"||n=="toint"||n=="toreal";}
@@ -75,7 +75,7 @@ class Arithmetic {
         value=0;int save=pos;fn=fn.ToLowerInvariant();
         int a=pos,level=1;char qq='\0';while(pos<text.Length){char ch=text[pos];if((ch=='"'||ch=='\'')&&(qq=='\0'||qq==ch))qq=qq=='\0'?ch:'\0';else if(qq=='\0'){if(ch=='(')level++;else if(ch==')'&&--level==0)break;}pos++;}
         string arg=text.Substring(a,Math.Max(0,pos-a)).Trim(),t=null;
-        if(arg.Length>=2 && (arg[0]=='"'||arg[0]=='\'') && arg[arg.Length-1]==arg[0])t=arg.Substring(1,arg.Length-2);
+        if(Engine.IsQuoted(arg))t=arg.Substring(1,arg.Length-2);
         else if(Engine.IsTextCall(arg))t=Engine.Piece(arg,variables,strings);
         else if(strings!=null && !strings.TryGetValue(arg,out t) && arg.IndexOf('[')>0 && !Engine.TextElement(arg,variables,strings,out t))t=null;
         if(t==null){pos=save;return false;}
@@ -102,7 +102,7 @@ class Arithmetic {
                         bool code=String.Equals(name,"tocode",StringComparison.OrdinalIgnoreCase);
                         Space();int a=pos;int level=1;char qq='\0';while(pos<text.Length){char ch=text[pos];if((ch=='"'||ch=='\'')&&(qq=='\0'||qq==ch))qq=qq=='\0'?ch:'\0';else if(qq=='\0'){if(ch=='(')level++;else if(ch==')'&&--level==0)break;}pos++;}
                         string arg=text.Substring(a,pos-a).Trim();string t;
-                        if(arg.Length>=2 && (arg[0]=='"'||arg[0]=='\'') && arg[arg.Length-1]==arg[0])t=arg.Substring(1,arg.Length-2);
+                        if(Engine.IsQuoted(arg))t=arg.Substring(1,arg.Length-2);
                         else if(Engine.IsTextCall(arg))t=Engine.Piece(arg,variables,strings);
                         else if(strings==null||!(strings.TryGetValue(arg,out t)||Engine.TextElement(arg,variables,strings,out t)))throw new FormatException((code?"toCode()":"len()")+" için metin gerekir: "+arg);
                         if(!Take(')'))throw new FormatException("Kapanış parantezi eksik.");
@@ -165,7 +165,7 @@ class Arithmetic {
     static bool TryText(string operand,Dictionary<string,double> vars,Dictionary<string,string> strings,out string text){
         if(Engine.IsTextCall(operand)){text=Engine.Piece(operand,vars,strings);return true;}
         if(operand.IndexOf('[')>0 && Engine.TextElement(operand,vars,strings,out text))return true;
-        if(operand.Length>=2 && (operand[0]=='"'||operand[0]=='\'') && operand[operand.Length-1]==operand[0]){text=operand.Substring(1,operand.Length-2);return true;}
+        if(Engine.IsQuoted(operand)){text=operand.Substring(1,operand.Length-2);return true;}
         text=null;return strings!=null && strings.TryGetValue(operand,out text);
     }
     static readonly Regex Logical=new Regex(@"==|!=|<>|>=|<=|>|<|=|&&|\|\||^\s*!|^\s*(true|false|doğru|yanlış)\s*$",RegexOptions.IgnoreCase);
@@ -307,8 +307,10 @@ class Engine {
     static void Flush(List<string> list,System.Text.StringBuilder cur){string s=cur.ToString().Trim();if(s.Length>0)list.Add(s);cur.Clear();}
     static readonly Regex ToStringCall=new Regex(@"^tostring\s*\((?<v>.*)\)$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     static readonly Regex CharCall=new Regex(@"^char\s*\(\s*(?<s>.+?)\s*,\s*(?<i>[^,]+?)\s*\)$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+    // one quoted text, "a" or 'a': not "a" == "b", which starts and ends with a quote too
+    internal static bool IsQuoted(string p){return p!=null && p.Length>=2 && (p[0]=='"'||p[0]=='\'') && p.IndexOf(p[0],1)==p.Length-1;}
     static string TextOf(string p,Dictionary<string,string> texts){
-        string t;if(p.Length>=2 && (p[0]=='"'||p[0]=='\'') && p[p.Length-1]==p[0])return p.Substring(1,p.Length-2);
+        string t;if(Engine.IsQuoted(p))return p.Substring(1,p.Length-2);
         if(texts!=null && texts.TryGetValue(p,out t))return t;return null;
     }
     // One piece of text or number for output and text assignments: text variables, quoted text, ToString(x), Char(text,i) or a number.
@@ -356,7 +358,7 @@ class Engine {
         bool text=false;var sb=new System.Text.StringBuilder();
         foreach(string p in parts){
             string t;
-            if(p.Length>=2 && (p[0]=='"'||p[0]=='\'') && p[p.Length-1]==p[0]){sb.Append(p.Substring(1,p.Length-2));text=true;}
+            if(Engine.IsQuoted(p)){sb.Append(p.Substring(1,p.Length-2));text=true;}
             else if(texts.TryGetValue(p,out t)){sb.Append(t);text=true;}
             else if(ElementText(p,numbers,texts)!=null){sb.Append(ElementText(p,numbers,texts));text=true;}
             else if(IsTextCall(p)){sb.Append(Piece(p,numbers,texts));text=true;}
@@ -486,7 +488,7 @@ class Engine {
     internal static bool IsYes(string s){s=(s??"").Trim();return String.Equals(s,"Evet",StringComparison.OrdinalIgnoreCase)||String.Equals(s,"Yes",StringComparison.OrdinalIgnoreCase);}
     internal static bool IsNo(string s){s=(s??"").Trim();return String.Compare(s,"Hayır",true,Turkish)==0||String.Equals(s,"Hayir",StringComparison.OrdinalIgnoreCase)||String.Equals(s,"No",StringComparison.OrdinalIgnoreCase);}
     // A decision needs a comparison, or true/false values joined with && or ||: "ok", "!ok", "a || b", "durum[0] && !b".
-    static readonly Regex Comparison=new Regex(@"(==|!=|>=|<=|>|<|=|true|false|doğru|yanlış|tekmi\s*\(|ciftmi\s*\()",RegexOptions.IgnoreCase);
+    static readonly Regex Comparison=new Regex(@"(==|!=|>=|<=|>|<|=|\b(?:true|false|doğru|yanlış)\b|tekmi\s*\(|ciftmi\s*\()",RegexOptions.IgnoreCase); // trueSayisi is a name, not true
     static bool LooksLikeCondition(string rule){
         if(Comparison.IsMatch(rule))return true;
         foreach(string piece in Regex.Split(rule,@"&&|\|\|")){
@@ -593,6 +595,7 @@ class Engine {
     // One worked example so the person sees what the rule does before applying
     // it: "Örnek: 7 girilirse sonuç 14."
     public static string Preview(Shape kind,string rule,double sample){
+        current=null;sizes=null; // the editor's preview: no types or array sizes left from the last run
         try{
             var vars=new Dictionary<string,double>(StringComparer.OrdinalIgnoreCase);
             string v=GuessVariable(kind,rule);vars[v]=sample;
@@ -672,7 +675,7 @@ class Engine {
     // A placeholder whose value is text ("ad", "isimler[0]", "Ali", ToString(x)) is never calculated.
     bool IsTextPiece(string p){
         p=p.Trim();
-        if(p.Length>=2 && (p[0]=='"'||p[0]=='\'') && p[p.Length-1]==p[0])return true;
+        if(Engine.IsQuoted(p))return true;
         if(TextValues.ContainsKey(p) || IsTextCall(p))return true;
         try{return ElementText(p,Variables,TextValues)!=null;}catch(FormatException){return true;}
     }
@@ -690,13 +693,14 @@ class Engine {
         current=Types;sizes=Sizes;
         Box node=Current;var exits=Model.Edges.Where(e=>e.From==node.Id).ToList();string log=node.Label;
         if(node.Kind==Shape.End && exits.Count>0)throw new FormatException(Name(node)+": Bitiş şeklinden çıkan oku kaldır.");
+        string rule=(node.Rule??"").Trim();Edge next=null;
+        try{
+        // inside the try, so an error here also starts with the shape's name, as every other step error
         if(node.ActionId=="message"){LatestOutput=node.Label;log="Çıktı → "+LatestOutput;}
         if(node.ActionId=="zero"){Variables["sayi"]=0;log+=" → sayi = 0";}
         if(node.ActionId=="store"){double v;if(!Variables.TryGetValue("sayi",out v))throw new FormatException("Önce sayi değişkenine bir değer ver.");Variables["kayit"]=v;log+=" → kayit = "+Number(v);}
         if(node.ActionId=="read"){double v;if(!Variables.TryGetValue("kayit",out v))throw new FormatException("Önce bu çalıştırmada bir değer sakla.");Variables["sayi"]=v;log+=" → sayi = "+Number(v);}
         if(node.ActionId=="log")log="Not → "+node.Label;
-        string rule=(node.Rule??"").Trim();Edge next=null;
-        try{
         if(node.ActionId=="customMessage" || node.ActionId=="customLog"){
             string message=node.Rule??"";
             message=Interpolate(message);

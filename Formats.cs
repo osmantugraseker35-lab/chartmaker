@@ -794,7 +794,7 @@ static class Formats {
         // A placeholder the runner shows as text (or true/false), so it is never part of a calculation.
         bool IsTextPiece(string p) {
             p = p.Trim(); string t;
-            if (p.Length >= 2 && (p[0] == '"' || p[0] == '\'') && p[p.Length - 1] == p[0]) return true;
+            if (Engine.IsQuoted(p)) return true; // "a" == "b" is a condition, not text
             if (Engine.IsTextCall(p)) return true;
             if (VarType.TryGetValue(p, out t) && (t == "String" || t == "Boolean")) return true;
             int br = p.IndexOf('['); if (br > 0) { string n = p.Substring(0, br).Trim(); return TextArray.Contains(n) || BoolArray.Contains(n); }

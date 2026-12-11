@@ -56,7 +56,7 @@ class Runner:Form {
         bool details=false;var toggle=Btn("Ayrıntıları göster",delegate{},150);side.RowStyles[5].Height=40;var detailBox=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false};side.Controls.Remove(vl);side.Controls.Remove(variables);vl.Dock=variables.Dock=DockStyle.None;vl.Size=new Size(235,21);variables.Size=new Size(235,24);detailBox.Controls.Add(vl);detailBox.Controls.Add(variables);side.Controls.Add(detailBox,0,6);side.Controls.Add(toggle,0,5);Action layout=()=>{detailBox.Visible=tl.Visible=trace.Visible=details;toggle.Text=details?"Ayrıntıları gizle":"Ayrıntıları göster";};toggle.Click+=(sender,args)=>{details=!details;layout();};layout();
         revealDetails=()=>{details=true;layout();};
         canvas.ReadOnly=true;canvas.Dock=DockStyle.Fill;Controls.Add(canvas);Controls.Add(side);Controls.Add(bar);
-        Shown+=(s,e)=>Start(automatic);clock.Tick+=(s,e)=>{clock.Stop();if(IsDelay && elapsed.Elapsed.TotalSeconds<(double)engine.Current.DelaySeconds){DelayStatus();clock.Start();return;}if(demo && engine.Input)Advance("8");else Advance(null);};
+        Shown+=(s,e)=>Start(automatic);clock.Tick+=(s,e)=>{clock.Stop();if(IsDelay && elapsed.Elapsed.TotalSeconds<(double)engine.Current.DelaySeconds){DelayStatus();clock.Start();return;}if(demo && engine.Input)Advance(engine.ReadsBoolean?"true":"8");else Advance(null);};
         FormClosed+=(s,e)=>clock.Dispose();
     }
     int windowStep=-1,breakpointStep=-1;
@@ -96,7 +96,7 @@ class Runner:Form {
         // a run that stops at a shape with no arrow says so instead of looking like a normal finish
         status.Text=running?engine.Current.Label:"Tamamlandı · "+engine.Steps+" adım"+(engine.Current.Kind==Shape.End||engine.Current.Kind==Shape.Terminal?"":" · Bitiş'e ulaşmadı");
         if(ask && engine.Current.Kind==Shape.Window && windowStep!=engine.Steps && (automatic || breakpointStep!=engine.Steps)){windowStep=engine.Steps;string answer;try{answer=LessonExamples.WindowInput(this,engine.Current);}catch(Exception ex){Fail(ex);return;}if(answer==null){Close();return;}input.Text=answer;Submit();return;}
-        if(ask){input.Focus();if(demo){input.Text="8";input.SelectAll();}}
+        if(ask){input.Focus();if(demo){input.Text=engine.ReadsBoolean?"true":"8";input.SelectAll();}}
         if(IsDelay){if(automatic || waiting){elapsed.Start();step.Enabled=false;clock.Interval=40;clock.Start();}play.Text=elapsed.IsRunning?"Duraklat":"Devam et";DelayStatus();return;}clock.Interval=(int)speed.Value;
         if(automatic && running && (!ask||demo))clock.Start();
     }
