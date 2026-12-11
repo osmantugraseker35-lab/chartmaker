@@ -27,6 +27,7 @@ class Editor:Form {
     static Chart clip;
 
     // a saved file keeps \n only, and a text box breaks the line only at \r\n
+    static string Same(string s){return (s??"").Replace("\r\n","\n");}
     static string Lines(string s){return System.Text.RegularExpressions.Regex.Replace(s??"","\r?\n","\r\n");}
     static Label Caption(string text,int size,bool bold,Color color){
         return new Label{Text=text,AutoSize=false,Font=Style.Font(size,bold),ForeColor=color,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
@@ -317,7 +318,7 @@ class Editor:Form {
         clip=board.Doc.Fragment(board.Sel,0,0);
         guide.Text=clip.Boxes.Count+" şekil kopyalandı.    Ctrl+V ile yapıştır.";
     }
-    void Paste(){if(clip==null)return;board.Paste(clip);}
+    void Paste(){if(clip==null)return;board.Paste(clip);clip=clip.Fragment(clip.Boxes,26,26);} // the next Ctrl+V lands 26 px further, not on this one
 
     static Image Swatch(Color c){
         var bmp=new Bitmap(16,16);
@@ -356,7 +357,7 @@ class Editor:Form {
         bool rule=b!=null && (delay || varName || presets);
         int height=presets?452:(b!=null?344:150);
         using(var d=new Form{Text=b!=null?Style.Names[(int)b.Kind]:"Ok etiketi",ClientSize=new Size(435,height),FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,StartPosition=FormStartPosition.CenterParent,Font=Font,BackColor=Color.White}){
-            var input=new TextBox{Text=old,Multiline=true,ScrollBars=ScrollBars.Vertical,AcceptsReturn=true};
+            var input=new TextBox{Text=Lines(old),Multiline=true,ScrollBars=ScrollBars.Vertical,AcceptsReturn=true};
             var ok=new Button{Text="Uygula",DialogResult=DialogResult.OK};
             var cancel=new Button{Text="Vazgeç",DialogResult=DialogResult.Cancel};
             var seconds=new NumericUpDown{Minimum=0,Maximum=86400,DecimalPlaces=3,Increment=0.1m,Value=delay?b.DelaySeconds:1};
@@ -506,9 +507,12 @@ class Editor:Form {
             if(d.ShowDialog(this)==DialogResult.OK){
                 string value=input.Text;
                 string newRule=presets?generated:formula.Text.Trim();
-                if(presets && input.Text==old && (old==Style.Bilingual(b.Kind) || old==b.Rule))value=newRule;
+                if(presets && Same(input.Text)==Same(old) && (old==Style.Bilingual(b.Kind) || old==b.Rule))value=newRule;
+                if(Same(value)==Same(old))value=old; // the box shows \r\n line breaks; an untouched text is not a change
+                if(b!=null && Same(newRule)==Same((b.Rule??"").Trim()))newRule=b.Rule??"";
                 bool changed=(b!=null && action!=(b.ActionId??"")) || value!=old || (delay && seconds.Value!=b.DelaySeconds) || (varName && outputMode.Checked!=b.DataOutput) || (b!=null && !delay && newRule!=(b.Rule??""));
                 string custom=ownable && ownCheck.Checked?own.Text.Trim():"";
+                if(b!=null && Same(custom)==Same((b.Custom??"").Trim()))custom=b.Custom??"";
                 if(ownable && custom!=(b.Custom??""))changed=true;
                 if(changed)board.Modify(delegate{
                     if(b!=null){b.ActionId=action;b.Label=value;if(delay)b.DelaySeconds=seconds.Value;else if(rule||customAction)b.Rule=newRule;if(varName)b.DataOutput=outputMode.Checked;if(ownable)b.Custom=custom;}
@@ -531,6 +535,7 @@ class Editor:Form {
         string path=file;
         if(path==null || choose)using(var d=new SaveFileDialog{Filter=Filter,DefaultExt="akis",AddExtension=true,FileName=file!=null?Path.GetFileName(file):String.IsNullOrWhiteSpace(untitled)?"Akış şeması":untitled}){
             if(d.ShowDialog(this)!=DialogResult.OK)return false;path=d.FileName;}
+        if(!String.Equals(Path.GetExtension(path),".akis",StringComparison.OrdinalIgnoreCase))path+=".akis"; // x.json typed here is still an .akis file: name it so, or it would not open again
         try{board.Doc.Save(path);file=path;dirty=false;RefreshState();return true;}
         catch(Exception ex){Error("Şema kaydedilemedi.",ex);return false;}
     }
@@ -543,7 +548,7 @@ class Editor:Form {
     void ExportFormat(string filter,string ext,string title){
         if(board.Doc.Boxes.Count==0)return;
         using(var d=new SaveFileDialog{Filter=filter,DefaultExt=ext,AddExtension=true,FileName=file==null?"Akış şeması":Path.GetFileNameWithoutExtension(file)}){
-            if(d.ShowDialog(this)==DialogResult.OK)try{Formats.Save(board.Doc,d.FileName);}catch(Exception ex){Error(title+" dosyası kaydedilemedi.",ex);}
+            if(d.ShowDialog(this)==DialogResult.OK)try{string path=d.FileName;if(!String.Equals(Path.GetExtension(path),"."+ext,StringComparison.OrdinalIgnoreCase))path+="."+ext;Formats.Save(board.Doc,path);}catch(Exception ex){Error(title+" dosyası kaydedilemedi.",ex);}
         }
     }
     void ExportExe(){

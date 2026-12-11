@@ -159,7 +159,8 @@ public class Chart {
         var opt = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 10000000, CheckCharacters = false };
         try {
             using (var reader = XmlReader.Create(stream, opt)) {
-                var d = (Chart)Ser.Deserialize(reader); if (d.Boxes != null && d.Edges != null) d.Sanitize(); d.Validate(); return d;
+                var d = (Chart)Ser.Deserialize(reader); if (d == null) throw new InvalidDataException("Bu dosya bir akış şeması değil ya da bozuk.\nflowchartmakerots .akis dosyalarını açar."); // <Chart xsi:nil="true"/>
+                if (d.Boxes != null && d.Edges != null) d.Sanitize(); d.Validate(); return d;
             }
         } catch (InvalidDataException) { throw; }
         catch (XmlException) { throw new InvalidDataException("Bu dosya bir akış şeması değil ya da bozuk.\nflowchartmakerots .akis dosyalarını açar."); }

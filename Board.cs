@@ -427,8 +427,8 @@ class Board:Control {
                 using(var path=Style.Path(b.Kind,r))using(var fill=new SolidBrush((b.Fill!=-1 || b.WhiteFill)?Color.FromArgb(b.Fill):Style.Fill[k]))
                 using(var outline=new Pen(b.Stroke!=-1?Color.FromArgb(b.Stroke):Style.Line[k],1.6f)){
                     g.FillPath(fill,path);g.DrawPath(outline,path);Style.Detail(g,outline,b.Kind,r);
-                    if(b.Breakpoint)using(var stop=new SolidBrush(Color.Firebrick))g.FillEllipse(stop,r.Left-5,r.Top-5,11,11);
-                    if(Fault==b){var ring=r;ring.Inflate(7,7);using(var pen=new Pen(Color.FromArgb(198,52,52),3){DashStyle=DashStyle.Dash})using(var frame=Style.Path(b.Kind,ring))g.DrawPath(pen,frame);}
+                    if(interactive && b.Breakpoint)using(var stop=new SolidBrush(Color.Firebrick))g.FillEllipse(stop,r.Left-5,r.Top-5,11,11);
+                    if(interactive && Fault==b){var ring=r;ring.Inflate(7,7);using(var pen=new Pen(Color.FromArgb(198,52,52),3){DashStyle=DashStyle.Dash})using(var frame=Style.Path(b.Kind,ring))g.DrawPath(pen,frame);}
                     if(interactive && Active==b){var halo=r;halo.Inflate(5,5);using(var line=new Pen(Color.FromArgb(0,122,96),4))using(var frame=Style.Path(b.Kind,halo))g.DrawPath(line,frame);}
                     if(interactive && Sel.Contains(b)){
                         var sel=r;sel.Inflate(5,5);

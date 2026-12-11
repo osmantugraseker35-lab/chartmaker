@@ -26,7 +26,7 @@ static class LessonExamples {
             string picture=box.Picture??"";
             var settings=TextField(f,function?"Girdiler (birden fazla değer için ; kullan)":window?"Pencere mesajı":"Değişkenler (ör. sayac=1; toplam=0; ad=\"Ada\")",box.Settings??"",125);
             var variable=function||window?TextField(f,function?"Sonucun kaydedileceği değişken":"Değerin kaydedileceği değişken",String.IsNullOrWhiteSpace(box.Rule)?"sonuc":box.Rule,181):null;
-            if(function){if(String.IsNullOrWhiteSpace(settings.Text))settings.Text=Arguments[pick.SelectedIndex];pick.SelectedIndexChanged+=(s,e)=>settings.Text=Arguments[pick.SelectedIndex];}
+            if(function){if(String.IsNullOrWhiteSpace(settings.Text))settings.Text=Arguments[pick.SelectedIndex];int shown=pick.SelectedIndex;pick.SelectedIndexChanged+=(s,e)=>{if(String.IsNullOrWhiteSpace(settings.Text)||(shown>=0&&shown<Arguments.Length&&settings.Text.Trim()==Arguments[shown]))settings.Text=Arguments[pick.SelectedIndex];shown=pick.SelectedIndex;};} // typed inputs stay; only the sample changes
             if(window){
                 var add=ButtonAt(f,"Görsel seç…",14,247,DialogResult.None);
                 var remove=ButtonAt(f,"Görseli kaldır",132,247,DialogResult.None);
@@ -84,11 +84,17 @@ static class LessonExamples {
     public const int OwnFormula=14; // "Kendim yazacağım": Box.Custom is the formula, its inputs are a, b, c...
     // The formula with every input written in place of its letter (a the first input, b the second, ...), outside quoted text;
     // a word followed by ( or [ is a function or an array, so it stays. A letter with no input is a variable of the chart.
+    // Splits the inputs at ';' but not inside quotes ("x;y";2 is two inputs); an empty input stays, so its number is right.
+    internal static string[] Inputs(string s){
+        var list=new List<string>();var cur=new StringBuilder();char q='\0';
+        foreach(char c in s){if((c=='"'||c=='\'')&&(q=='\0'||q==c))q=q=='\0'?c:'\0';else if(c==';'&&q=='\0'){list.Add(cur.ToString().Trim());cur.Clear();continue;}cur.Append(c);}
+        list.Add(cur.ToString().Trim());return list.ToArray();
+    }
     internal static string OwnExpression(Box box){
         string formula=(box.Custom??"").Replace("\r"," ").Replace("\n"," ").Trim(); // one expression, however many lines it takes
         if(formula.Length==0)throw new FormatException("Fonksiyonun formülünü yaz. Örnek: a ^ 2 + b * 3");
         string settings=(box.Settings??"").Trim();
-        string[] inputs=settings.Length==0?new string[0]:settings.Split(';').Select(x=>x.Trim()).ToArray();
+        string[] inputs=settings.Length==0?new string[0]:Inputs(settings);
         var sb=new StringBuilder();char q='\0';
         for(int i=0;i<formula.Length;){
             char c=formula[i];
@@ -113,23 +119,32 @@ static class LessonExamples {
         int type;if(!int.TryParse(box.ActionId,out type)||type<0||type>=Functions.Length)throw new FormatException("Fonksiyon şeklinden bir işlem seç.");
         string key=String.IsNullOrWhiteSpace(box.Rule)?"sonuc":box.Rule;Engine.CheckName(key);
         if(type==OwnFormula)return Engine.ApplyCurrent(key+" = "+OwnExpression(box),numbers,texts); // as an assignment: numbers, text and true/false alike
-        string[] a=(box.Settings??"").Split(';').Select(x=>x.Trim()).ToArray();
+        string[] a=Inputs(box.Settings??""); // "a;b" stays one input
         Func<int,double> num=i=>{if(i>=a.Length)throw new FormatException("Fonksiyonun girdileri eksik.");return Arithmetic.Value(a[i],numbers);};
-        string value;if(!texts.TryGetValue(a[0],out value))value=a[0].Trim('"');
+        Func<string> text=()=>TextInput(a[0],numbers,texts); // only the text functions read it
         double result=0;string output=null;
         switch(type){
             case 0:result=Finite(Math.Pow((double)num(0),(double)num(1)));break;
             case 1:result=Finite(Math.Sqrt((double)num(0)));break;
             case 2:result=Finite(Math.Log10((double)num(0)));break;
             case 3:output=DateTime.Today.ToString("dd.MM.yyyy");break;
-            case 4:output=value.ToUpper(System.Globalization.CultureInfo.GetCultureInfo("tr-TR"));break;
-            case 5:result=value.Length;break;
+            case 4:output=text().ToUpper(System.Globalization.CultureInfo.GetCultureInfo("tr-TR"));break;
+            case 5:result=text().Length;break;
             case 6:case 7:var target=num(0);var data=a.Skip(1).Select(x=>Arithmetic.Value(x,numbers)).ToArray();result=Search(data,target,type==7);break;
-            case 11:if(!Engine.ReadNumber(value,out result))throw new FormatException("Metin bir sayıya dönüştürülemedi.");result=Arithmetic.R(result);break;
+            case 11:if(!Engine.ReadNumber(text(),out result))throw new FormatException("Metin bir sayıya dönüştürülemedi.");result=Arithmetic.R(result);break;
             default:var list=a.Select(x=>Arithmetic.Value(x,numbers)).ToArray();Sort(list,type);output=String.Join("; ",list.Select(Engine.Number));break;
         }
         if(output!=null){texts[key]=output;numbers.Remove(key);}else{result=Engine.FitCurrent(key,result);numbers[key]=result;texts.Remove(key);output=Engine.Number(result);} // an Integer target keeps the whole part
         return key+" = "+output;
+    }
+    // The text a text function works on: a text variable, quoted text ("a" + "b", 'abc') or the words as typed (merhaba); a number variable is an error.
+    // The Flowgorithm export reads it the same way (Formats: case 5).
+    static string TextInput(string s,Dictionary<string,double> numbers,Dictionary<string,string> texts){
+        string t;if(texts.TryGetValue(s,out t))return t;
+        if(s.IndexOf('[')>0 && Engine.TextElement(s,numbers,texts,out t))return t; // t[i]: an element of a text array
+        if(s.StartsWith("\"")||s.StartsWith("'")){if(!Engine.TextOf(s,numbers,texts,out t))throw new FormatException("Metin okunamadı: "+s);return t;}
+        if(numbers.ContainsKey(s))throw new FormatException(s+" bir sayı. Bu fonksiyon metin ister: \"metin\" ya da bir metin değişkeni yaz.");
+        return s.Trim('"');
     }
     static double Finite(double value){if(Double.IsNaN(value)||Double.IsInfinity(value))throw new FormatException("Bu sayı için işlem tanımlı değil.");return Arithmetic.R(value);} // 15 digits, as every number (Arithmetic.R)
     static int Search(double[] items,double target,bool binary){
@@ -165,7 +180,7 @@ static class LessonExamples {
         try{while(!engine.Finished){
             string value=null;if(engine.Input){if(engine.Current.ActionId=="click")value="1";else if(inputs.Count>0)value=inputs.Dequeue();else if(Engine.ReadsText(engine.Current))value="";else throw new FormatException("Bir girdi daha gerekli: "+engine.Current.Label);}
             report.Add((engine.Steps+1)+". "+engine.Step(value));}
-            string actual=engine.LatestOutput;return (actual==expected?"Geçti":"Çıktı farklı") + Environment.NewLine+"Beklenen: "+expected+Environment.NewLine+"Gerçek: "+actual+Environment.NewLine+Environment.NewLine+String.Join(Environment.NewLine,report);
+            string actual=engine.LatestOutput??"";return ((actual==(expected??""))?"Geçti":"Çıktı farklı") + Environment.NewLine+"Beklenen: "+expected+Environment.NewLine+"Gerçek: "+actual+Environment.NewLine+Environment.NewLine+String.Join(Environment.NewLine,report);
         }catch(Exception ex){return "Hata: "+ex.Message+Environment.NewLine+String.Join(Environment.NewLine,report);} // never close the app from the test dialog
     }
     public static void TestDialog(IWin32Window owner,Chart chart){
