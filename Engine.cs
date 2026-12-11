@@ -5,6 +5,8 @@ using System.Linq;
 using System.Text.RegularExpressions;
 
 namespace Akis {
+// A calculation that is written right but cannot be done (division by zero, square root of a negative number).
+class MathError:FormatException{public MathError(string message):base(message){}}
 class Arithmetic {
     readonly Dictionary<string,double> variables;
     readonly Dictionary<string,string> strings;
@@ -23,11 +25,11 @@ class Arithmetic {
     double Sum(){double value=Product();while(true){if(Take('+'))value+=Product();else if(Take('-'))value-=Product();else return value;}}
     double Product(){double value=Power();while(true){
         if(Take('*'))value*=Power();
-        else if(Take('/')){double d=Power();if(d==0)throw new FormatException("Sıfıra bölme yok.");value/=d;}
-        else if(Take('%')){double d=Power();if(d==0)throw new FormatException("Sıfıra bölme yok.");value%=d;}
+        else if(Take('/')){double d=Power();if(d==0)throw new MathError("Sıfıra bölme yok.");value/=d;}
+        else if(Take('%')){double d=Power();if(d==0)throw new MathError("Sıfıra bölme yok.");value%=d;}
         else return value;}}
     // Flowgorithm writes powers as a ^ b.
-    double Power(){double value=Atom();if(Take('^')){double e=Power();double r=Math.Pow((double)value,(double)e);if(double.IsNaN(r)||double.IsInfinity(r))throw new FormatException("Üs alma sonucu hesaplanamadı.");value=(double)r;}return value;}
+    double Power(){double value=Atom();if(Take('^')){double e=Power();double r=Math.Pow((double)value,(double)e);if(double.IsNaN(r)||double.IsInfinity(r))throw new MathError("Üs alma sonucu hesaplanamadı.");value=(double)r;}return value;}
     public static string ElementKey(string name,double at){
         if(at!=Math.Truncate(at)||at<0)throw new FormatException(name+"[ ] için sıfır veya pozitif tam sayı konumu gerekir.");
         return name+"["+Engine.Number(at)+"]";
@@ -43,22 +45,22 @@ class Arithmetic {
     static double Fn(string name,double v){
         double d=(double)v;
         switch(name.ToLowerInvariant()){
-            case "sqrt":case "karekok":if(v<0)throw new FormatException("Negatif sayının karekökü alınamaz.");return (double)Math.Sqrt(d);
+            case "sqrt":case "karekok":if(v<0)throw new MathError("Negatif sayının karekökü alınamaz.");return (double)Math.Sqrt(d);
             case "abs":return Math.Abs(v);
             case "int":case "toint":case "tointeger":return Math.Truncate(v);
             case "floor":return Math.Floor(v);
             case "ceiling":case "ceil":return Math.Ceiling(v);
             case "round":return Math.Round(v,MidpointRounding.AwayFromZero);
             case "sign":case "sgn":return v>0?1:(v<0?-1:0);
-            case "arcsin":case "asin":if(v<-1||v>1)throw new FormatException("Arcsin için -1 ile 1 arasında sayı gerekir.");return Math.Asin(d);
-            case "arccos":case "acos":if(v<-1||v>1)throw new FormatException("Arccos için -1 ile 1 arasında sayı gerekir.");return Math.Acos(d);
+            case "arcsin":case "asin":if(v<-1||v>1)throw new MathError("Arcsin için -1 ile 1 arasında sayı gerekir.");return Math.Asin(d);
+            case "arccos":case "acos":if(v<-1||v>1)throw new MathError("Arccos için -1 ile 1 arasında sayı gerekir.");return Math.Acos(d);
             case "arctan":case "atan":return Math.Atan(d);
             case "toreal":case "tofixed":return v;
             case "sin":return (double)Math.Sin(d);
             case "cos":return (double)Math.Cos(d);
             case "tan":return (double)Math.Tan(d);
-            case "log":case "ln":if(v<=0)throw new FormatException("Logaritma için pozitif sayı gerekir.");return (double)Math.Log(d);
-            case "log10":if(v<=0)throw new FormatException("Logaritma için pozitif sayı gerekir.");return Math.Log10(d);
+            case "log":case "ln":if(v<=0)throw new MathError("Logaritma için pozitif sayı gerekir.");return (double)Math.Log(d);
+            case "log10":if(v<=0)throw new MathError("Logaritma için pozitif sayı gerekir.");return Math.Log10(d);
             case "exp":return (double)Math.Exp(d);
             case "random":if(v<1)throw new FormatException("random(n) için n en az 1 olmalı.");return Dice.Next((int)Math.Min(v,int.MaxValue));
             default:throw new FormatException("Tanımsız değişken: "+name);
@@ -619,8 +621,8 @@ class Engine {
         return false;
     }
     // Output text "Sonuç = {sayi} * 2" prints "Sonuç = 14": the part after the last '=' is calculated when it is only
-    // number placeholders, numbers and operators; - and / count only with spaces around them. "Tarih = {g}/{a}/{y}",
-    // "Tel = {k}-{n}" and "Oran = 3/4" print as written. head is the text up to the calculation, expr the
+    // number placeholders, numbers and operators. "Oran = 3/4" (no placeholder) prints as written, and so does
+    // "Tel = {k}\-{n}": a backslash before an operator keeps it text. head is the text up to the calculation, expr the
     // calculation with every {x} as (x). The .fprg writer uses the same rule, so Flowgorithm prints the same.
     static readonly Regex Hole=new Regex(@"(?<!\\)\{([^{}]+)\}");
     internal static bool SplitCalculation(string text,Func<string,bool> isText,out string head,out string expr){
@@ -629,9 +631,9 @@ class Engine {
         if(cut<0)return false;
         string tail=text.Substring(cut+1);
         var holes=Hole.Matches(tail).Cast<Match>().ToList();
-        if(holes.Count==0 || tail.IndexOf('\\')>=0 || holes.Any(m=>isText(m.Groups[1].Value.Trim())))return false;
-        string outside=Hole.Replace(tail,"0"); // no spaces added: "{g}/{a}" must stay "0/0"
-        if(Regex.IsMatch(outside,@"[^\d\s.,()+\-*/%^]") || !Regex.IsMatch(outside,@"[+*%^]|\s[-/]\s"))return false; // - and / only with spaces: {g}/{a} is a date, {k}-{n} a phone number
+        if(holes.Count==0 || tail.IndexOf('\\')>=0 || holes.Any(m=>isText(m.Groups[1].Value.Trim())))return false; // a backslash (\- \/) keeps it text
+        string outside=Hole.Replace(tail,"0");
+        if(Regex.IsMatch(outside,@"[^\d\s.,()+\-*/%^]") || !Regex.IsMatch(outside.Trim().TrimStart('-','+'),@"[-+*/%^]"))return false; // needs an operator, not just a sign
         string pad=tail.Substring(0,tail.Length-tail.TrimStart().Length);
         head=text.Substring(0,cut+1)+pad;expr=Hole.Replace(tail,m=>"("+m.Groups[1].Value.Trim()+")").Trim();
         return true;
@@ -641,7 +643,8 @@ class Engine {
         if(!SplitCalculation(text,p=>IsTextPiece(p)||IsBooleanVarIn(Types,p),out head,out expr))return Interpolate(text);
         double value;
         try{value=Arithmetic.Value(expr,Variables,TextValues);}
-        catch(FormatException){return Interpolate(text);} // " = {x} * 2." and other text stay as written
+        catch(MathError){throw;} // {a}/{b} with b = 0 stops, as in Flowgorithm, instead of printing the text
+        catch(FormatException){return Interpolate(text);} // " = {x} * 2 *" and other text that only looks like a sum stays as written
         catch(OverflowException){return Interpolate(text);}
         return Interpolate(head)+Number(value);
     }
@@ -652,11 +655,14 @@ class Engine {
         if(TextValues.ContainsKey(p) || IsTextCall(p))return true;
         try{return ElementText(p,Variables,TextValues)!=null;}catch(FormatException){return true;}
     }
-    // {x} is replaced by the value of x; \{ and \} stay as plain braces (text imported from Flowgorithm).
+    // {x} is replaced by the value of x. A backslash keeps the next brace or operator as plain text: \{ \} \- \/ \+ \* \% \^
+    // ("Tel = {k}\-{n}" prints "Tel = 212-555" instead of subtracting).
+    internal static string HideEscapes(string text){return Regex.Replace(text,@"\\([{}+\-*/%^])",m=>((char)(0xE100+m.Groups[1].Value[0])).ToString());}
+    internal static string ShowEscapes(string text){return Regex.Replace(text,"[\uE100-\uE17F]",m=>((char)(m.Value[0]-0xE100)).ToString());}
     string Interpolate(string text){
-        string s=text.Replace("\\{","\uE000").Replace("\\}","\uE001");
-        s=Regex.Replace(s,@"\{([^{}]+)\}",m=>Piece(m.Groups[1].Value,Variables,TextValues));
-        return s.Replace("\uE000","{").Replace("\uE001","}");
+        string s=HideEscapes(text);
+        s=Regex.Replace(s,@"\{([^{}]+)\}",m=>Piece(m.Groups[1].Value,Variables,TextValues)); // a value is shown as it is: ShowEscapes only touches the marks put in above
+        return ShowEscapes(s);
     }
     public string Step(string input){
         if(Finished)return "";if(Steps>=MaxSteps)throw new FormatException("100.000 adım sınırına ulaşıldı. Döngü bitmiyor olabilir; döngünün bitiş koşulunu kontrol et.");

@@ -553,8 +553,8 @@ static class Formats {
         text = text ?? ""; string head, calc = null, expr;
         if (isText != null && Engine.SplitCalculation(text, isText, out head, out expr)) { text = head; calc = expr; }
         var parts = new List<string>(); int pos = 0;
-        text = text.Replace("\\{", "\uE000").Replace("\\}", "\uE001");
-        Func<string, string> lit = t => FlowString(t.Replace("\uE000", "{").Replace("\uE001", "}"));
+        text = Engine.HideEscapes(text); // \{ \- ... are plain characters, as the runner shows them
+        Func<string, string> lit = t => FlowString(Engine.ShowEscapes(t));
         foreach (Match m in Regex.Matches(text, @"\{([^{}]+)\}")) {
             if (m.Index > pos) parts.Add(lit(text.Substring(pos, m.Index - pos)));
             parts.Add(ToFlowExpr(m.Groups[1].Value)); pos = m.Index + m.Length;
@@ -912,8 +912,54 @@ static class Formats {
     }
 
     // Flowgorithm -> our dialect
+    // The writer spells floor, ceiling, round, exp and tekmi with Flowgorithm's own functions (MapCall). Reading the
+    // file back, those exact texts become the short calls again: ceiling(ceiling(x)) stays short instead of growing
+    // three times with every level until it no longer fits in an expression.
+    static int GroupEnd(string s, int i) {
+        if (i >= s.Length || s[i] != '(') return -1;
+        int d = 0; char q = '\0';
+        for (int m = i; m < s.Length; m++) {
+            char c = s[m];
+            if ((c == '"' || c == '\'') && (q == '\0' || q == c)) { q = q == '\0' ? c : '\0'; continue; }
+            if (q != '\0') continue;
+            if (c == '(') d++; else if (c == ')' && --d == 0) return m + 1;
+        }
+        return -1;
+    }
+    static string Inner(string group) { return group.Substring(1, group.Length - 2); }
+    static string CollapseOwn(string s, bool ceilingPass) {
+        var sb = new StringBuilder(); char q = '\0';
+        for (int i = 0; i < s.Length; ) {
+            char c = s[i];
+            if ((c == '"' || c == '\'') && (q == '\0' || q == c)) { q = q == '\0' ? c : '\0'; sb.Append(c); i++; continue; }
+            string call = null; int len = 0;
+            if (q == '\0' && c == '(') {
+                Func<string, string> groupAfter = lead => { if (string.CompareOrdinal(s, i, lead, 0, lead.Length) != 0) return null; int e = GroupEnd(s, i + lead.Length); return e < 0 ? null : s.Substring(i + lead.Length, e - i - lead.Length); };
+                Func<string, bool> here = t => string.CompareOrdinal(s, i, t, 0, t.Length) == 0;
+                string a;
+                if (ceilingPass) {
+                    if ((a = groupAfter("(-floor(-")) != null && here("(-floor(-" + a + "))")) { call = "ceiling(" + CollapseOwn(Inner(a), true) + ")"; len = ("(-floor(-" + a + "))").Length; }
+                } else if ((a = groupAfter("(Int(")) != null && here(FlowFloor(a))) { call = "floor(" + CollapseOwn(Inner(a), false) + ")"; len = FlowFloor(a).Length; }
+                else if ((a = groupAfter("(Sgn")) != null) {
+                    string one = "(Sgn" + a + " * Int(Abs" + a + " + 0.5))", lead2 = "(Sgn" + a + " * Int(Abs" + a + " * 10 ^ ";
+                    string dg = groupAfter(lead2);
+                    if (here(one)) { call = "round(" + CollapseOwn(Inner(a), false) + ")"; len = one.Length; }
+                    else if (dg != null) {
+                        string two = lead2 + dg + " + 0.5) / 10 ^ " + dg + ")";
+                        if (here(two)) { call = "round(" + CollapseOwn(Inner(a), false) + ", " + CollapseOwn(Inner(dg), false) + ")"; len = two.Length; }
+                    }
+                }
+                else if ((a = groupAfter("(2.718281828459045 ^ ")) != null && here("(2.718281828459045 ^ " + a + ")")) { call = "exp(" + CollapseOwn(Inner(a), false) + ")"; len = ("(2.718281828459045 ^ " + a + ")").Length; }
+                else if ((a = groupAfter("(Abs(")) != null && here("(Abs(" + a + " % 2) == 1)")) { call = "tekmi(" + CollapseOwn(Inner(a), false) + ")"; len = ("(Abs(" + a + " % 2) == 1)").Length; }
+            }
+            if (call != null) { sb.Append(call); i += len; } else { sb.Append(c); i++; }
+        }
+        return sb.ToString();
+    }
     static string FromFlowExpr(string s) {
         s = (s ?? "").Trim();
+        if (s.IndexOf("(Int(", StringComparison.Ordinal) >= 0 || s.IndexOf("(Sgn", StringComparison.Ordinal) >= 0 || s.IndexOf("(2.718281828459045 ^ ", StringComparison.Ordinal) >= 0 || s.IndexOf("(Abs(", StringComparison.Ordinal) >= 0)
+            s = CollapseOwn(CollapseOwn(s, false), true);
         var sb = new StringBuilder(); var parts = Regex.Split(s, "(\"[^\"]*\")");
         foreach (var p in parts) {
             if (p.Length > 0 && p[0] == '"') { sb.Append(p); continue; }
@@ -927,13 +973,22 @@ static class Formats {
         return sb.ToString();
     }
     static string FromFlowOutput(string expr) {
-        var sb = new StringBuilder();
-        foreach (var part in SplitConcat(expr ?? "")) {
-            string p = part.Trim();
-            if (p.Length >= 2 && p[0] == '"' && p[p.Length - 1] == '"') sb.Append(p.Substring(1, p.Length - 2).Replace("{", "\\{").Replace("}", "\\}"));
-            else if (p.Length > 0) sb.Append('{').Append(FromFlowExpr(p)).Append('}');
-        }
-        return sb.ToString();
+        var parts = SplitConcat(expr ?? "").Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+        Func<bool, string> build = escapeOperators => {
+            var sb = new StringBuilder();
+            foreach (var p in parts) {
+                if (p.Length >= 2 && p[0] == '"' && p[p.Length - 1] == '"') {
+                    string lit = p.Substring(1, p.Length - 2).Replace("{", "\\{").Replace("}", "\\}");
+                    sb.Append(escapeOperators ? Regex.Replace(lit, @"[-+*/%^]", "\\$0") : lit);
+                }
+                else sb.Append('{').Append(FromFlowExpr(p)).Append('}');
+            }
+            return sb.ToString();
+        };
+        // Flowgorithm prints "Fark = " & a & " - " & b as written; the runner would calculate that text, so there the
+        // operators typed between quotes get a backslash (Engine.HideEscapes) and print as they are.
+        string text = build(false), head, calc;
+        return Engine.SplitCalculation(text, p => false, out head, out calc) ? build(true) : text;
     }
     static List<string> SplitConcat(string s) {
         var list = new List<string>(); var cur = new StringBuilder(); bool q = false; int depth = 0;
