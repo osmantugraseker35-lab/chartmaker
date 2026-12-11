@@ -37,9 +37,9 @@ class Arithmetic {
     static double ElementValue(string name,double at,Dictionary<string,double> variables){
         double v;if(!variables.TryGetValue(ElementKey(name,at),out v))throw new FormatException(name+"["+Engine.Number(at)+"]: dizide böyle bir konum yok ya da değer verilmemiş.");return v;
     }
-    // Math.Round(double) takes at most 15 digits; 16–20 go through decimal, and a value too large for decimal has no such digits anyway.
+    // Through decimal, which keeps the 15 digits the value is shown with: round(1,005; 2) is 1,01 as written (and in Flowgorithm),
+    // not the 1 that the binary 1,00499999999999989... gives. A value too large for decimal has no such digits anyway.
     static double RoundTo(double v,int digits){
-        if(digits<=15)return Math.Round(v,digits,MidpointRounding.AwayFromZero);
         try{return (double)Math.Round((decimal)v,digits,MidpointRounding.AwayFromZero);}catch(OverflowException){return v;}
     }
     static double Fn(string name,double v){
@@ -50,7 +50,7 @@ class Arithmetic {
             case "int":case "toint":case "tointeger":return Math.Truncate(v);
             case "floor":return Math.Floor(v);
             case "ceiling":case "ceil":return Math.Ceiling(v);
-            case "round":return Math.Round(v,MidpointRounding.AwayFromZero);
+            case "round":return RoundTo(v,0);
             case "sign":case "sgn":return v>0?1:(v<0?-1:0);
             case "arcsin":case "asin":if(v<-1||v>1)throw new MathError("Arcsin için -1 ile 1 arasında sayı gerekir.");return Math.Asin(d);
             case "arccos":case "acos":if(v<-1||v>1)throw new MathError("Arccos için -1 ile 1 arasında sayı gerekir.");return Math.Acos(d);
@@ -132,14 +132,14 @@ class Arithmetic {
         }
         depth--;return value;
     }
-    static int FindOperator(string text,string token){
+    internal static int FindOperator(string text,string token){
         int depth=0;char quote='\0';
         for(int i=0;i<text.Length;i++){char c=text[i];if((c=='"'||c=='\'') && (quote=='\0'||quote==c)){quote=quote=='\0'?c:'\0';continue;}
             if(quote!='\0')continue;if(c=='(')depth++;if(c==')')depth--;
             if(depth==0 && String.CompareOrdinal(text,i,token,0,token.Length)==0 && text.Length-i>=token.Length)return i;}
         return -1;
     }
-    static string Unwrap(string text){
+    internal static string Unwrap(string text){
         if(text.Length<2||text[0]!='('||text[text.Length-1]!=')')return text;
         int depth=0;char quote='\0';for(int i=0;i<text.Length;i++){char c=text[i];if((c=='"'||c=='\'') && (quote=='\0'||quote==c)){quote=quote=='\0'?c:'\0';continue;}if(quote!='\0')continue;if(c=='(')depth++;if(c==')' && --depth==0)return i==text.Length-1?text.Substring(1,i-1):text;}return text;
     }
@@ -165,7 +165,12 @@ class Arithmetic {
         text=null;return strings!=null && strings.TryGetValue(operand,out text);
     }
     static readonly Regex Logical=new Regex(@"==|!=|<>|>=|<=|>|<|=|&&|\|\||^\s*!|^\s*(true|false|doğru|yanlış)\s*$",RegexOptions.IgnoreCase);
-    static bool IsLogical(string part){return Logical.IsMatch(part);}
+    internal static bool IsLogical(string part){return Logical.IsMatch(part);}
+    static string Bare(string part){part=part.Trim();for(string u=Unwrap(part);u!=part;u=Unwrap(part))part=u.Trim();return part;}
+    // a condition at its own level, as Condition reads it: (x > 1), !f, true; not abs(a<b), whose comparison is inside a call
+    static bool IsConditionText(string part){part=Bare(part);
+        if(Regex.IsMatch(part,@"^!(?!=)")||Regex.IsMatch(part,@"^(true|false|doğru|yanlış)$",RegexOptions.IgnoreCase))return true;
+        foreach(var op in new[]{"==","!=","<>",">=","<=",">","<","=","&&","||"})if(FindOperator(part,op)>=0)return true;return false;}
     // a ?? b, a && b, !a ... on the right of "=" gives 1 or 0 (Flowgorithm Boolean variables)
     public static bool IsBoolean(string expression){
         string e=expression.Trim();
@@ -202,6 +207,9 @@ class Arithmetic {
             throw new FormatException("Koşul örneği: sayi % 2 == 0");
         }
         string left=test.Substring(0,at).Trim(),right=test.Substring(at+comparison.Length).Trim(),l,r;
+        bool lc=IsConditionText(left),rc=IsConditionText(right); // (a > 1) == (b > 2), f != (x > 3): two conditions, as Flowgorithm compares them
+        if(comparison!=">="&&comparison!="<="&&comparison!=">"&&comparison!="<" && (lc||rc) && (lc||Engine.IsBooleanVar(Bare(left))) && (rc||Engine.IsBooleanVar(Bare(right)))){
+            bool x=Condition(left,vars,strings,depth+1),y=Condition(right,vars,strings,depth+1);return comparison=="!="||comparison=="<>"?x!=y:x==y;}
         bool lt=TryText(left,vars,strings,out l),rt=TryText(right,vars,strings,out r);int cmp;
         if(lt||rt){if(!lt||!rt)throw new FormatException("Metni bir metinle, sayıyı bir sayıyla karşılaştır.");cmp=String.CompareOrdinal(l,r); // == and != stay exact; < and > follow the Turkish alphabet (Ç after C, not after Z)
             if(cmp!=0){int alpha=String.Compare(l,r,Engine.Turkish,CompareOptions.None);if(alpha!=0)cmp=alpha;}}
@@ -721,7 +729,7 @@ class Engine {
             else if(node.Kind==Shape.Delay){log+=" → "+Number(node.DelaySeconds)+" saniye";}
             else if(node.Kind==Shape.Display || (node.Kind==Shape.Data && node.DataOutput)){string text=rule.Length==0?(String.IsNullOrEmpty(node.Rule)?node.Label:node.Rule):rule; // " " is a real output
                 LatestOutput=Render(text);log="Çıktı → "+LatestOutput;}
-            else if((node.Kind==Shape.Process||node.Kind==Shape.Preparation||node.Kind==Shape.Subprocess||node.Kind==Shape.ManualWork) && rule.Length>0){
+            else if((node.Kind==Shape.Process||node.Kind==Shape.Preparation||node.Kind==Shape.Subprocess||node.Kind==Shape.ManualWork) && rule.Length>0 && node.ActionId!="customRule"){ // customRule already ran the same rule above
                 log+=" → "+ApplyAssignments(rule,Variables,TextValues,Types);}
         }
         }catch(Exception ex){

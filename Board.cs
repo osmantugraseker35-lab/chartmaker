@@ -25,6 +25,7 @@ class Board:Control {
     PointF panFrom;
     bool dragging,panning,moved,rubber,resizing;
     int handle=-1;
+    Box resized; // the shape whose handle is held
     RectangleF startBounds,rubberRect;
     readonly Dictionary<string,PointF> dragFrom=new Dictionary<string,PointF>();
     float vGuide=float.NaN,hGuide=float.NaN;
@@ -56,29 +57,31 @@ class Board:Control {
         else if(Wire!=null){var w=Wire;Modify(delegate{Doc.Edges.Remove(w);Wire=null;});}
     }
 
+    // A file opens only with shape centres within ±1,000,000 (Chart.Validate); moving never goes past that.
+    static float Lim(float v){return Math.Max(-1000000f,Math.Min(1000000f,v));}
     public void Nudge(float dx,float dy){
         if(Sel.Count==0)return;
-        Modify(delegate{foreach(var b in Sel){b.X+=dx;b.Y+=dy;}});
+        Modify(delegate{foreach(var b in Sel){b.X=Lim(b.X+dx);b.Y=Lim(b.Y+dy);}});
     }
 
     public Box Add(Shape k){
         PointF p=World(new Point(Width/2,Height/2));float x=p.X,y=p.Y;
         while(Doc.Boxes.Any(b=>Math.Abs(b.X-x)<44 && Math.Abs(b.Y-y)<32)){x+=25;y+=25;}
         Box made=null;
-        Modify(delegate{Sel.Clear();Wire=null;made=Doc.Add(k,x,y);Sel.Add(made);});
+        Modify(delegate{Sel.Clear();Wire=null;made=Doc.Add(k,Lim(x),Lim(y));Sel.Add(made);});
         return made;
     }
 
     public void Duplicate(){
         if(Sel.Count==0)return;
         Chart part=Doc.Fragment(Sel,26,26);
-        Modify(delegate{Sel.Clear();foreach(var b in part.Boxes){Doc.Boxes.Add(b);Sel.Add(b);}foreach(var e in part.Edges)Doc.Edges.Add(e);});
+        Modify(delegate{Sel.Clear();foreach(var b in part.Boxes){b.X=Lim(b.X);b.Y=Lim(b.Y);Doc.Boxes.Add(b);Sel.Add(b);}foreach(var e in part.Edges)Doc.Edges.Add(e);});
     }
 
     public void Paste(Chart part){
         if(part==null || part.Boxes.Count==0)return;
         Chart copy=part.Fragment(part.Boxes,26,26);
-        Modify(delegate{Sel.Clear();foreach(var b in copy.Boxes){Doc.Boxes.Add(b);Sel.Add(b);}foreach(var e in copy.Edges)Doc.Edges.Add(e);});
+        Modify(delegate{Sel.Clear();foreach(var b in copy.Boxes){b.X=Lim(b.X);b.Y=Lim(b.Y);Doc.Boxes.Add(b);Sel.Add(b);}foreach(var e in copy.Edges)Doc.Edges.Add(e);});
     }
 
     PointF World(Point p){return new PointF((p.X-ox)/Zoom,(p.Y-oy)/Zoom);}
@@ -253,7 +256,7 @@ class Board:Control {
             UpdateState();return;
         }
         int h=HitHandle(e.Location);
-        if(h>=0){resizing=true;handle=h;startBounds=Sel[0].Bounds();Capture=true;return;} // undo step is taken on the first real move
+        if(h>=0){resizing=true;handle=h;resized=Sel[0];startBounds=resized.Bounds();Capture=true;return;} // undo step is taken on the first real move
         Box hit=Hit(p);
         if(hit!=null){
             bool ctrl=(ModifierKeys & Keys.Control)==Keys.Control;
@@ -278,6 +281,8 @@ class Board:Control {
         last=e.Location;
         if(panning){ox=panFrom.X+e.X-start.X;oy=panFrom.Y+e.Y-start.Y;Invalidate();return;}
         if(dragging && Sel.Count>0){
+            // Ctrl+A, Ctrl+D or Ctrl+V while the mouse is down changes the selection: that drag ends here
+            if(Sel.Any(s=>!dragFrom.ContainsKey(s.Id))){bool pending=moved;dragging=moved=false;vGuide=hGuide=float.NaN;if(pending)Modified();else Invalidate();return;}
             int rawX=e.X-start.X,rawY=e.Y-start.Y;
             if(!moved && Math.Abs(rawX)+Math.Abs(rawY)<4)return;
             if(!moved){Remember();moved=true;}
@@ -303,10 +308,10 @@ class Board:Control {
                 nx+=adjX;ny+=adjY;
             }
             float offX=nx-from.X,offY=ny-from.Y;
-            foreach(var s in Sel){var o=dragFrom[s.Id];s.X=o.X+offX;s.Y=o.Y+offY;}
+            foreach(var s in Sel){var o=dragFrom[s.Id];s.X=Lim(o.X+offX);s.Y=Lim(o.Y+offY);}
             Invalidate();return;
         }
-        if(resizing && Sel.Count==1){
+        if(resizing && Sel.Count==1 && Sel[0]==resized){
             if(!moved && Math.Abs(e.X-start.X)+Math.Abs(e.Y-start.Y)<2)return;
             if(!moved){Remember();moved=true;}
             float dx=(e.X-start.X)/Zoom,dy=(e.Y-start.Y)/Zoom;
@@ -321,7 +326,10 @@ class Board:Control {
                 t=(float)Math.Round(t/8f)*8f;bt=(float)Math.Round(bt/8f)*8f;
             }
             if(rt-l<56)rt=l+56;if(bt-t<36)bt=t+36;
-            var b=Sel[0];b.X=(l+rt)/2;b.Y=(t+bt)/2;b.W=rt-l;b.H=bt-t;
+            // a file only opens with shapes up to 4000 wide and high (Chart.Validate): stop growing there
+            if(rt-l>4000){if(handle==0||handle==6||handle==7)l=rt-4000;else rt=l+4000;}
+            if(bt-t>4000){if(handle==0||handle==1||handle==2)t=bt-4000;else bt=t+4000;}
+            var b=Sel[0];b.X=Lim((l+rt)/2);b.Y=Lim((t+bt)/2);b.W=rt-l;b.H=bt-t;
             Invalidate();return;
         }
         if(rubber){

@@ -236,7 +236,9 @@ class Editor:Form {
     void RunNow(bool auto,bool demo){
         using(var runner=new Runner(board.Doc.Copy(),auto,demo)){
             runner.ShowDialog(this);
-            if(runner.Fault!=null){board.Reveal(runner.Fault);EditLabel();}
+            // the runner works on a copy: open the chart's own shape, or the edit would change the copy and be lost
+            var fault=runner.Fault==null?null:board.Doc.ById(runner.Fault.Id);
+            if(fault!=null){board.Reveal(fault);EditLabel();}
         }
     }
     // Up-front report: every shape that would stop the run, with the shape

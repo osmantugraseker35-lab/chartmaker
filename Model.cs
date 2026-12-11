@@ -96,15 +96,16 @@ public class Chart {
         foreach (Box b in Boxes) {
             if (b == null || String.IsNullOrWhiteSpace(b.Id) || !ids.Add(b.Id) || !Enum.IsDefined(typeof(Shape), b.Kind) ||
                !(Math.Abs(b.X) <= 1000000 && Math.Abs(b.Y) <= 1000000)) throw new InvalidDataException("Şema bozuk: geçersiz şekil.");
+            if (float.IsNaN(b.W)) b.W = 0; if (float.IsNaN(b.H)) b.H = 0; // no size: the kind's default, as drawing already treats it
             if (b.W < 0 || b.H < 0 || b.W > 4000 || b.H > 4000) throw new InvalidDataException("Şekil boyutu geçersiz.");
             b.Label = b.Label ?? ""; b.Rule = b.Rule ?? "";
-            if (b.FontSize < 0 || b.FontSize > 96) b.FontSize = 0;
+            if (!(b.FontSize >= 0 && b.FontSize <= 96)) b.FontSize = 0; // !(in range): NaN fails every comparison
             if (b.DelaySeconds < 0 || b.DelaySeconds > 86400) throw new InvalidDataException("Bekleme süresi 0–86400 saniye arasında olmalı.");
         }
         foreach (Edge e in Edges) {
             if (e == null || !ids.Contains(e.From) || !ids.Contains(e.To) || e.From == e.To) throw new InvalidDataException("Şema bozuk: geçersiz ok.");
             e.Label = e.Label ?? "";
-            if (e.Width < 0 || e.Width > 20) e.Width = 0;
+            if (!(e.Width >= 0 && e.Width <= 20)) e.Width = 0;
         }
     }
 
