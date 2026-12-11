@@ -695,8 +695,21 @@ static class Formats {
         string trail = Regex.Match(rest, @"\s*$").Value; string core = rest.Substring(0, rest.Length - trail.Length);
         if (core.Length >= 2 && core[0] == '(' && Closing(core, 0) == core.Length - 1) return lead + "(" + Concat(core.Substring(1, core.Length - 2)) + ")" + trail;
         var parts = TextParts(core);
-        if (parts.Count < 2 || parts.Any(p => p.Length == 0) || !parts.Any(IsTextPart)) return seg;
-        return lead + string.Join(" & ", parts.Select(p => SimplePart(p) ? p : "(" + Concat(p) + ")")) + trail;
+        if (parts.Count < 2) {
+            // len(s + "x"): a join inside a call's arguments is a Flowgorithm & too
+            var call = Regex.Match(core, @"^[\p{L}_][\p{L}\p{Nd}_]*\s*\(");
+            if (!call.Success || Closing(core, call.Length - 1) != core.Length - 1) return seg;
+            var args = new List<string>(); var a = new StringBuilder(); char q = '\0'; int lv = 0; string inner = core.Substring(call.Length, core.Length - call.Length - 1);
+            foreach (char c in inner) {
+                if ((c == '"' || c == '\'') && (q == '\0' || q == c)) q = q == '\0' ? c : '\0';
+                else if (q == '\0') { if (c == '(' || c == '[') lv++; else if (c == ')' || c == ']') lv--; else if (c == ',' && lv == 0) { args.Add(a.ToString()); a.Clear(); continue; } }
+                a.Append(c);
+            }
+            args.Add(a.ToString());
+            return lead + call.Value + string.Join(",", args.Select(Concat)) + ")" + trail;
+        }
+        if (parts.Any(p => p.Length == 0) || !parts.Any(IsTextPart)) return seg;
+        return lead + string.Join(" & ", parts.Select(p => SimplePart(p) ? ConcatPart(p) : "(" + Concat(p) + ")")) + trail;
     }
     // our rule dialect -> Flowgorithm expression; truthAsNumber is false for a condition, which keeps True and False
     static string ToFlowExpr(string s, bool truthAsNumber = true) {
@@ -1344,7 +1357,8 @@ static class Formats {
                 Engine.CheckName(name);
                 if (kv.Length == 1) { Declare(name, declared ?? "Real"); assigns.Add(Assignment(name, string.Equals(declared, "String", StringComparison.OrdinalIgnoreCase) ? "\"\"" : string.Equals(declared, "Boolean", StringComparison.OrdinalIgnoreCase) ? "False" : "0")); continue; } // the runner starts it at 0
                 string init = kv[1].Trim();
-                bool text = init.Length >= 2 && (init[0] == '"' || init[0] == '\'') && init[init.Length - 1] == init[0];
+                bool text = Engine.StartText(init);
+                if (!text && declared == null) { Assignments(name + " = " + init, assigns); continue; } // as the runner: s="a"+"b", t=s, b=a>1
                 Declare(name, text ? "String" : declared ?? "Real");
                 string value = text ? FlowString(init.Substring(1, init.Length - 2)) : declared == "Boolean" ? Guard(FlowFlag(init), assigns) : ToFlowExpr(init);
                 assigns.Add(Assignment(name, value));

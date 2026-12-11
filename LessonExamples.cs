@@ -142,6 +142,7 @@ static class LessonExamples {
     static string TextInput(string s,Dictionary<string,double> numbers,Dictionary<string,string> texts){
         string t;if(texts.TryGetValue(s,out t))return t;
         if(s.IndexOf('[')>0 && Engine.TextElement(s,numbers,texts,out t))return t; // t[i]: an element of a text array
+        if(s.IndexOf('[')>0){string array=s.Substring(0,s.IndexOf('[')).Trim()+"[";if(numbers.Keys.Any(k=>k.StartsWith(array,StringComparison.OrdinalIgnoreCase)))throw new FormatException(s+" bir sayı dizisinin elemanı. Bu fonksiyon metin ister.");}
         if(s.StartsWith("\"")||s.StartsWith("'")){if(!Engine.TextOf(s,numbers,texts,out t))throw new FormatException("Metin okunamadı: "+s);return t;}
         if(numbers.ContainsKey(s))throw new FormatException(s+" bir sayı. Bu fonksiyon metin ister: \"metin\" ya da bir metin değişkeni yaz.");
         return s.Trim('"');
