@@ -26,6 +26,8 @@ class Editor:Form {
     static Color Dark=Color.FromArgb(28,49,51), Light=Color.FromArgb(239,242,252);
     static Chart clip;
 
+    // a saved file keeps \n only, and a text box breaks the line only at \r\n
+    static string Lines(string s){return System.Text.RegularExpressions.Regex.Replace(s??"","\r?\n","\r\n");}
     static Label Caption(string text,int size,bool bold,Color color){
         return new Label{Text=text,AutoSize=false,Font=Style.Font(size,bold),ForeColor=color,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
     }
@@ -359,7 +361,7 @@ class Editor:Form {
             var cancel=new Button{Text="Vazgeç",DialogResult=DialogResult.Cancel};
             var seconds=new NumericUpDown{Minimum=0,Maximum=86400,DecimalPlaces=3,Increment=0.1m,Value=delay?b.DelaySeconds:1};
             var outputMode=new CheckBox{Text="Çıktı olarak kullan",Checked=varName && b.DataOutput};
-            var formula=new TextBox{Text=b==null?"":(b.Rule??""),Font=Style.Font(13)};
+            var formula=new TextBox{Text=b==null?"":Lines(b.Rule),Font=Style.Font(13),MaxLength=0,ScrollBars=ScrollBars.Vertical}; // "Kendim yazacağım" and own rules: no length limit
             string generated="",action=b==null?"":b.ActionId??"";
             bool customAction=b!=null && !presets && !delay && !varName;
             bool customActionVisible=false;
@@ -489,6 +491,16 @@ class Editor:Form {
                 showCustom();
             }
             if(!presets){int y=b==null?101:rule?271:customActionVisible?246:149;Put(d,cancel,224,y,90,32);Put(d,ok,327,y,92,32);d.ClientSize=new Size(435,y+50);}
+            // "Kendim yazacağım" on a wait or input shape: statements it runs before its own work, of any length
+            bool ownable=delay||varName;
+            var own=new TextBox{Text=b!=null?Lines(b.Custom):"",Multiline=true,ScrollBars=ScrollBars.Vertical,AcceptsReturn=true,MaxLength=0,Font=Style.Font(13)};
+            var ownCheck=new CheckBox{Text="Kendim yazacağım",Checked=b!=null && !String.IsNullOrWhiteSpace(b.Custom),Font=Style.Font(12),ForeColor=Style.Muted};
+            if(ownable){
+                var ownCap=Caption("Önce çalışacak işlemler (ör. sayac += 1; toplam = 0)",13,true,Style.Muted);
+                Put(d,ownCheck,15,271,300,24);Put(d,ownCap,15,299,404,20);Put(d,own,15,321,404,96);
+                Action ownPlace=()=>{own.Visible=ownCap.Visible=ownCheck.Checked;int y=ownCheck.Checked?427:303;cancel.Top=ok.Top=y;d.ClientSize=new Size(435,y+50);};
+                ownCheck.CheckedChanged+=(s,e)=>ownPlace();ownPlace();
+            }
             d.AcceptButton=ok;d.CancelButton=cancel;
             d.Shown+=(s,e)=>{input.Focus();input.SelectAll();};
             if(d.ShowDialog(this)==DialogResult.OK){
@@ -496,8 +508,10 @@ class Editor:Form {
                 string newRule=presets?generated:formula.Text.Trim();
                 if(presets && input.Text==old && (old==Style.Bilingual(b.Kind) || old==b.Rule))value=newRule;
                 bool changed=(b!=null && action!=(b.ActionId??"")) || value!=old || (delay && seconds.Value!=b.DelaySeconds) || (varName && outputMode.Checked!=b.DataOutput) || (b!=null && !delay && newRule!=(b.Rule??""));
+                string custom=ownable && ownCheck.Checked?own.Text.Trim():"";
+                if(ownable && custom!=(b.Custom??""))changed=true;
                 if(changed)board.Modify(delegate{
-                    if(b!=null){b.ActionId=action;b.Label=value;if(delay)b.DelaySeconds=seconds.Value;else if(rule||customAction)b.Rule=newRule;if(varName)b.DataOutput=outputMode.Checked;}
+                    if(b!=null){b.ActionId=action;b.Label=value;if(delay)b.DelaySeconds=seconds.Value;else if(rule||customAction)b.Rule=newRule;if(varName)b.DataOutput=outputMode.Checked;if(ownable)b.Custom=custom;}
                     else edge.Label=value;
                 });
             }

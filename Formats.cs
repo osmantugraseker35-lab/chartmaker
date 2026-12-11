@@ -89,6 +89,7 @@ static class Formats {
                 w.WriteString("actionId", b.ActionId ?? "");
                 w.WriteString("settings", b.Settings ?? "");
                 if (!string.IsNullOrEmpty(b.Picture)) w.WriteString("picture", b.Picture);
+                if (!string.IsNullOrEmpty(b.Custom)) w.WriteString("custom", b.Custom);
                 w.WriteBoolean("breakpoint", b.Breakpoint);
                 w.WriteBoolean("whiteFill", b.WhiteFill);
                 w.WriteNumber("fill", b.Fill); w.WriteNumber("stroke", b.Stroke);
@@ -188,7 +189,7 @@ static class Formats {
                 if (delay < 0 || delay > 86400) throw Bad("Bekleme süresi 0–86400 saniye arasında olmalı.");
                 b.DelaySeconds = (decimal)delay;
                 b.DataOutput = JBool(item, outputAlias, "dataOutput"); b.ActionId = JStr(item, "", "actionId");
-                b.Settings = JStr(item, "", "settings"); b.Picture = JStr(item, "", "picture");
+                b.Settings = JStr(item, "", "settings"); b.Picture = JStr(item, "", "picture"); b.Custom = JStr(item, "", "custom");
                 b.Breakpoint = JBool(item, false, "breakpoint"); b.WhiteFill = JBool(item, false, "whiteFill");
                 b.Fill = (int)JNum(item, -1, "fill"); b.Stroke = (int)JNum(item, -1, "stroke");
                 b.FontSize = (float)JNum(item, 0, "fontSize");
@@ -278,6 +279,7 @@ static class Formats {
             if (b.DataOutput) obj.Add(new XAttribute("akisOutput", "1"));
             if (b.Breakpoint) obj.Add(new XAttribute("akisBreakpoint", "1"));
             if (!string.IsNullOrEmpty(b.Picture)) obj.Add(new XAttribute("akisPicture", b.Picture)); // Window image
+            if (!string.IsNullOrEmpty(b.Custom)) obj.Add(new XAttribute("akisCustom", b.Custom));
             obj.Add(cell); root.Add(obj);
         }
         int n = 0;
@@ -413,7 +415,7 @@ static class Formats {
             string html; st.TryGetValue("html", out html);
             b.Label = PlainText(c.Value, html == "1");
             b.Rule = c.Attr("akisRule") ?? ""; b.ActionId = c.Attr("akisAction") ?? ""; b.Settings = c.Attr("akisSettings") ?? "";
-            b.DataOutput = c.Attr("akisOutput") == "1"; b.Breakpoint = c.Attr("akisBreakpoint") == "1"; b.Picture = c.Attr("akisPicture") ?? "";
+            b.DataOutput = c.Attr("akisOutput") == "1"; b.Breakpoint = c.Attr("akisBreakpoint") == "1"; b.Picture = c.Attr("akisPicture") ?? ""; b.Custom = c.Attr("akisCustom") ?? "";
             decimal delay; if (c.Attr("akisDelay") != null && decimal.TryParse(c.Attr("akisDelay"), NumberStyles.Number, CultureInfo.InvariantCulture, out delay) && delay >= 0 && delay <= 86400) b.DelaySeconds = delay;
             int fill = ColorArgb(st, "fillColor"), stroke = ColorArgb(st, "strokeColor");
             if (fill != -1 && fill != Style.Fill[(int)kind].ToArgb()) b.Fill = fill;
@@ -466,7 +468,7 @@ static class Formats {
         ExprReader(string text, bool leftPower) { s = text; this.leftPower = leftPower; }
         // leftPower: a ^ b ^ c is (a ^ b) ^ c, as Flowgorithm reads it; otherwise a ^ (b ^ c), as the runner does
         public static ExprNode Read(string text, bool leftPower) {
-            if ((text ?? "").Length > 2000) return null;
+            if ((text ?? "").Length > 20000) return null; // an expression up to 2.000 characters, as written out (floor(x) is longer in the file)
             var r = new ExprReader(text ?? "", leftPower);
             try { var n = r.Binary(0); r.Space(); return r.p == r.s.Length ? n : null; }
             catch (FormatException) { return null; }
@@ -613,6 +615,8 @@ static class Formats {
     }
     // our rule dialect -> Flowgorithm expression; truthAsNumber is false for a condition, which keeps True and False
     static string ToFlowExpr(string s, bool truthAsNumber = true) {
+        // the runner takes an expression of any length; Flowgorithm's spelling of one is worked out up to this size
+        if ((s ?? "").Length > 2000) throw new InvalidDataException("Flowgorithm'e aktarılamadı: bir ifade 2.000 karakterden uzun. Onu birkaç işleme böl (ör. t = ...; sonuc = t * 2).");
         { // 3,5 -> 3.5, but not the comma between function arguments: ToFixed(x/6.96,2)
             var sb0 = new StringBuilder(); int lv = 0; char qt = '\0'; string src = s ?? "";
             for (int i = 0; i < src.Length; i++) { char ch = src[i];
@@ -622,6 +626,9 @@ static class Formats {
                 sb0.Append(ch); }
             s = sb0.ToString(); }
         // in a calculation the runner counts true as 1 and false as 0; Flowgorithm has no doğru/yanlış and no True in sums
+        // Flowgorithm reads a whole number of 16 digits or more as a 64-bit Integer (one of 20 digits overflows); with .0 it is a
+        // Real with 15 digits, as the runner keeps every number (Arithmetic.R)
+        s = OutsideQuotes(s, p => Regex.Replace(p, @"(?<![\p{L}\p{Nd}_.])(\d{16,})(?![\p{L}\p{Nd}_.])", "$1.0"));
         if (truthAsNumber) s = OutsideQuotes(s, p => Regex.Replace(Regex.Replace(p, @"\b(?:doğru|true)\b", "1", RegexOptions.IgnoreCase), @"\b(?:yanlış|false)\b", "0", RegexOptions.IgnoreCase));
         return FlowOperators(RewriteCalls(s.Trim()));
     }
@@ -654,9 +661,12 @@ static class Formats {
         if (cur.ToString().Trim().Length > 0 || list.Count > 0) list.Add(cur.ToString().Trim());
         return list;
     }
-    // floor(x) with Int and Sgn only: Int cuts toward zero, so a negative fraction needs one less.
-    // Sgn(x - Int(x)) is -1 exactly then, and Int(-1.5) = -1 while Int(-0.5) = Int(0.5) = 0.
-    static string FlowFloor(string x) { return "(Int(" + x + ") + Int(Sgn(" + x + " - Int(" + x + ")) - 0.5))"; }
+    // floor, ceiling and int without Int, which Flowgorithm keeps in 32 bits (Int(3000000000) is -2147483648 there):
+    // Abs(x) % 1 is the fraction, exact for a number of any size. a is a bracketed group.
+    static string FlowTrunc(string a) { return "(Sgn" + a + " * (Abs" + a + " - Abs" + a + " % 1))"; }
+    static string FlowFloor(string a) { return "(Sgn" + a + " * (Abs" + a + " - Abs" + a + " % 1) - (1 - Sgn" + a + ") / 2 * Sgn(Abs" + a + " % 1))"; }
+    // how earlier versions wrote floor: still read back
+    static string FlowFloorInt(string x) { return "(Int(" + x + ") + Int(Sgn(" + x + " - Int(" + x + ")) - 0.5))"; }
     static readonly Dictionary<string, string> FlowNames = new[] { "Abs", "Arcsin", "Arccos", "Arctan", "Cos", "Int", "Ln", "Log", "Log10", "Sgn", "Sin", "Sqrt", "Tan", "Len", "Char", "ToChar", "ToCode", "ToFixed", "ToInteger", "ToReal", "ToString", "Random", "Size" }
         .ToDictionary(n => n, StringComparer.OrdinalIgnoreCase);
     static string MapCall(string id, List<string> args) {
@@ -667,15 +677,23 @@ static class Formats {
             case "asin": if (args.Count == 1) return "Arcsin" + a; break;
             case "acos": if (args.Count == 1) return "Arccos" + a; break;
             case "atan": if (args.Count == 1) return "Arctan" + a; break;
-            case "toint": if (args.Count == 1) return "Int" + a; break;
+            case "toint": case "int": if (args.Count == 1) return FlowTrunc(a); break;
             case "length": if (args.Count == 1) return "Len(" + args[0] + ")"; break;
             case "floor": if (args.Count == 1) return FlowFloor(a); break;
             case "ceiling": case "ceil": if (args.Count == 1) return "(-" + FlowFloor("(-" + a + ")") + ")"; break;
             case "exp": if (args.Count == 1) return "(2.718281828459045 ^ " + a + ")"; break;
             case "round": // away from zero, as the runner rounds
-                if (args.Count == 1) return "(Sgn" + a + " * Int(Abs" + a + " + 0.5))";
-                if (args.Count == 2) return "(Sgn" + a + " * Int(Abs" + a + " * 10 ^ (" + args[1] + ") + 0.5) / 10 ^ (" + args[1] + "))";
+                // ToFixed rounds the 15 digits half away from zero, as the runner does (1.005 to 1.01); it wants 1 to 20 places,
+                // so 0 places is one place of x / 10
+                int places;
+                if (args.Count == 2 && int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out places) && places >= 1 && places <= 20) return "(ToReal(ToFixed(" + a + " * 1.0, " + places + ")))"; // * 1.0: ToFixed wants a Real, and 1 or Sgn(x) is an Integer
+                if (args.Count == 1 || (args.Count == 2 && args[1] == "0")) return "(ToReal(ToFixed(" + a + " / 10, 1)) * 10)";
+                if (args.Count == 2) return "(ToReal(ToFixed(" + a + " / 10, Int((" + args[1] + ") + 1))) * 10)"; // ToFixed wants an Integer, and only Int gives one there (1 + 1 is a Real)
                 break;
+            case "tofixed": // Flowgorithm wants a Real (not 1 or Sgn(x)) and an Integer from 1 to 20 (Int(d): d + 1 is a Real there)
+                if (args.Count != 2) break;
+                if (args[1] == "0") return "ToString(ToReal(ToFixed(" + a + " / 10, 1)) * 10)";
+                return "ToFixed(" + a + " * 1.0, " + (int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out places) ? args[1] : "Int(" + args[1] + ")") + ")";
             // Abs first: Flowgorithm stops on % with a number below zero, and |x| % 2 is |x % 2| for every x
             case "tekmi": if (args.Count == 1) return "(Abs" + a + " % 2 == 1)";  break;
             case "ciftmi": if (args.Count == 1) return "(Abs" + a + " % 2 == 0)"; break;
@@ -745,7 +763,7 @@ static class Formats {
             if (m.Index > pos) parts.Add(lit(text.Substring(pos, m.Index - pos)));
             string piece = m.Groups[1].Value.Trim(); // as Engine.Piece reads it: true and false are words there, not 1 and 0
             if (Regex.IsMatch(piece, "^(?:true|false)$", RegexOptions.IgnoreCase)) parts.Add(piece.Equals("true", StringComparison.OrdinalIgnoreCase) ? "True" : "False");
-            else if (truth != null && Arithmetic.IsBoolean(piece)) parts.Add("(" + truth(piece) + ")"); // in brackets: & binds closer than ==
+            else if (truth != null && Arithmetic.IsBoolean(piece)) { string t = truth(piece); parts.Add(Regex.IsMatch(t, @"^[\p{L}_][\p{L}\p{Nd}_]*$") ? t : "(" + t + ")"); } // in brackets: & binds closer than ==; a Boolean of Guard reads back as one
             else parts.Add(ToFlowExpr(m.Groups[1].Value));
             pos = m.Index + m.Length;
         }
@@ -842,7 +860,8 @@ static class Formats {
         }
         static bool IsBranch(Box b) { return Engine.IsBranch(b.Kind); }
         string Cond(Box b) { string r = (b.Rule ?? "").Trim(); return FlowTruth(ToFlowCond(r.Length == 0 ? b.Label : r)); }
-        string Truth(string piece) { return FlowTruth(ToFlowCond(piece)); }
+        // a {x > 3} piece of an output; pre gets what Guard needs before that output
+        Func<string, string> Truth(List<XElement> pre) { return piece => Guard(FlowTruth(ToFlowCond(piece)), pre); }
         // The runner counts true as 1 and false as 0; Flowgorithm refuses to compare a number with True or False (and a
         // Boolean with 1 or 0), so the side that does not fit is written the other way.
         // A number where Flowgorithm wants True or False (if g, a && b, !g) is written as "not zero", the runner's rule.
@@ -907,6 +926,51 @@ static class Formats {
             return n.Kind == "elem" && BoolArray.Contains(n.Name);
         }
         static string Not(string c) { return "!(" + c + ")"; }
+        // Flowgorithm works out both sides of && and || (x != 0 && 10 / x > 1 stops on 10 / 0 there); the runner, as most
+        // languages, stops once the left side decides. A right side that can fail is therefore worked out only when needed,
+        // into a Boolean of its own: t = a, then if t (if !(t) for ||) t = b. pre gets those statements, which go just before
+        // the place the condition is read; what comes back is the condition to write there.
+        string Guard(string c, List<XElement> pre) {
+            var root = ExprReader.Read(c, true);
+            if (root == null || !NeedsGuard(root)) return c;
+            return c.Substring(0, root.Start) + Lift(c, root, pre) + c.Substring(root.End);
+        }
+        static bool IsShortCircuit(ExprNode n) { return n.Kind == "bin" && (n.Op == "&&" || n.Op == "||") && MayFail(n.Kids[1]); }
+        static bool NeedsGuard(ExprNode n) { return IsShortCircuit(n) || n.Kids.Any(NeedsGuard); }
+        string Lift(string s, ExprNode n, List<XElement> pre) {
+            if (IsShortCircuit(n)) {
+                string a = Lift(s, n.Kids[0], pre); // the left side is always worked out
+                string t = FreshPrefix("kosul") + "b"; Declare(t, "Boolean");
+                pre.Add(Assignment(t, a));
+                var later = new List<XElement>();
+                later.Add(Assignment(t, Lift(s, n.Kids[1], later)));
+                pre.Add(If(n.Op == "&&" ? t : Not(t), later));
+                return t;
+            }
+            if (!NeedsGuard(n)) return s.Substring(n.Start, n.End - n.Start);
+            var sb = new StringBuilder(); int at = n.Start;
+            foreach (var k in n.Kids) { sb.Append(s, at, k.Start - at).Append(Lift(s, k, pre)); at = k.End; }
+            return sb.Append(s, at, n.End - at).ToString();
+        }
+        // what can stop a Flowgorithm run: a division or remainder by what may be 0, a power, an array element (its index), and
+        // any function but these
+        static readonly string[] SafeCalls = { "Abs", "Arctan", "Cos", "Int", "Len", "Sgn", "Sin", "Size", "Tan", "ToString" };
+        static bool MayFail(ExprNode n) {
+            switch (n.Kind) {
+                case "elem": return true;
+                case "call":
+                    bool literalChar = n.Name == "ToChar" && n.Kids.Count == 1 && n.Kids[0].Kind == "num"; // ToChar(34), how a quote is written
+                    if (!literalChar && !SafeCalls.Contains(n.Name)) return true;
+                    break;
+                case "bin":
+                    double v = 0; var r = n.Kids[1];
+                    bool number = r.Kind == "num" && double.TryParse(r.Name, NumberStyles.Float, CultureInfo.InvariantCulture, out v);
+                    if ((n.Op == "/" || n.Op == "%") && !(number && v != 0)) return true;
+                    if (n.Op == "^" && !(number && r.Name.IndexOf('.') < 0)) return true; // x ^ 2 is fine, x ^ 0.5 and x ^ -1 may not be
+                    break;
+            }
+            return n.Kids.Any(MayFail);
+        }
         void Yn(Box b, out Edge yes, out Edge no) {
             var ex = outs[b.Id];
             yes = ex.FirstOrDefault(e => Engine.IsYes(e.Label)); no = ex.FirstOrDefault(e => Engine.IsNo(e.Label));
@@ -932,7 +996,9 @@ static class Formats {
                         Seq(boxes[bodyEdge.To], s2, inner);
                         Action(cur, inner); // the runner does the action each time it checks the condition
                         Action(cur, list);
-                        list.Add(Loop("while", yesLoops ? Cond(cur) : Not(Cond(cur)), inner));
+                        var pre = new List<XElement>(); string c = Guard(Cond(cur), pre); // before the loop and again at the end of its body
+                        inner.AddRange(pre.Select(x => new XElement(x))); list.AddRange(pre);
+                        list.Add(Loop("while", yesLoops ? c : Not(c), inner));
                         cur = boxes[exitEdge.To]; continue;
                     } else {
                         var latch = boxes[backs[0].From];
@@ -944,7 +1010,8 @@ static class Formats {
                         Seq(cur, s2, inner);
                         visited.Add(latch.Id);
                         Action(latch, inner);
-                        list.Add(Loop("do", yesBack ? Cond(latch) : Not(Cond(latch)), inner));
+                        string c = Guard(Cond(latch), inner);
+                        list.Add(Loop("do", yesBack ? c : Not(c), inner));
                         cur = boxes[exitEdge.To]; continue;
                     }
                 }
@@ -957,7 +1024,8 @@ static class Formats {
                     var thenList = new List<XElement>(); var elseList = new List<XElement>();
                     Seq(boxes[yes.To], s2, thenList); Seq(boxes[no.To], s2, elseList);
                     Action(cur, list);
-                    list.Add(new XElement("if", new XAttribute("expression", Cond(cur)), Body("then", thenList), Body("else", elseList)));
+                    string c = Guard(Cond(cur), list);
+                    list.Add(new XElement("if", new XAttribute("expression", c), Body("then", thenList), Body("else", elseList)));
                     cur = merge == null ? null : boxes[merge]; continue;
                 }
                 Statement(cur, list);
@@ -977,13 +1045,15 @@ static class Formats {
             switch (b.ActionId) {
                 case "customRule": foreach (var raw in Engine.Statements((b.Rule ?? "").Trim())) Assignments(raw, list); break;
                 case "message": if (!shows) list.Add(new XElement("output", new XAttribute("expression", FlowString(b.Label)), new XAttribute("newline", "True"))); break;
-                case "customMessage": if (!shows) list.Add(new XElement("output", new XAttribute("expression", FlowOutput(b.Rule, null, Truth)), new XAttribute("newline", "True"))); break;
+                case "customMessage": if (!shows) { string e = FlowOutput(b.Rule, null, Truth(list)); list.Add(new XElement("output", new XAttribute("expression", e), new XAttribute("newline", "True"))); } break;
                 case "log": list.Add(Comment(b.Label)); break;
                 case "customLog": list.Add(Comment(b.Rule)); break;
                 case "zero": Declare("sayi", "Real"); list.Add(Assignment("sayi", "0")); break;
                 case "store": Declare("sayi", "Real"); Declare("kayit", "Real"); list.Add(Assignment("kayit", "sayi")); break;
                 case "read": Declare("sayi", "Real"); Declare("kayit", "Real"); list.Add(Assignment("sayi", "kayit")); break;
             }
+            // "Kendim yazacağım" on a shape with work of its own: after the action, before that work, as Engine.Step runs it
+            if (!string.IsNullOrWhiteSpace(b.Custom) && b.Kind != Shape.Function) foreach (var raw in Engine.Statements(b.Custom.Trim())) Assignments(raw, list);
         }
         // the Start shape's initial values: the runner sets them in the Start step, after its action
         public List<XElement> StartInit; public bool StartInitWritten;
@@ -993,7 +1063,7 @@ static class Formats {
             if (b.Kind == Shape.Start && StartInit != null && !StartInitWritten) { list.AddRange(StartInit); StartInitWritten = true; }
             switch (b.Kind) {
                 case Shape.Data: case Shape.ManualInput:
-                    if (b.DataOutput) { list.Add(new XElement("output", new XAttribute("expression", FlowOutput(rule.Length == 0 ? (string.IsNullOrEmpty(b.Rule) ? b.Label : b.Rule) : rule, IsTextPiece, Truth)), new XAttribute("newline", "True"))); return; }
+                    if (b.DataOutput) { string e = FlowOutput(rule.Length == 0 ? (string.IsNullOrEmpty(b.Rule) ? b.Label : b.Rule) : rule, IsTextPiece, Truth(list)); list.Add(new XElement("output", new XAttribute("expression", e), new XAttribute("newline", "True"))); return; }
                     string name = rule.Length == 0 ? (b.ActionId == "text" ? "metin" : "sayi") : rule; if (name.IndexOf('[') < 0) Engine.CheckName(name); // the runner's own default names
                     Declare(name, b.ActionId == "text" ? "String" : b.ActionId == "integer" ? "Integer" : "Real");
                     list.Add(new XElement("input", new XAttribute("variable", name))); return;
@@ -1002,8 +1072,9 @@ static class Formats {
                     if (b.ActionId == "click") { Declare(w, "Real"); list.Add(Assignment(w, "1")); return; }
                     Declare(w, b.ActionId == "text" ? "String" : "Real");
                     list.Add(new XElement("input", new XAttribute("variable", w))); return; }
-                case Shape.Display:
-                    list.Add(new XElement("output", new XAttribute("expression", FlowOutput(rule.Length == 0 ? (string.IsNullOrEmpty(b.Rule) ? b.Label : b.Rule) : rule, IsTextPiece, Truth)), new XAttribute("newline", "True"))); return;
+                case Shape.Display: {
+                    string e = FlowOutput(rule.Length == 0 ? (string.IsNullOrEmpty(b.Rule) ? b.Label : b.Rule) : rule, IsTextPiece, Truth(list));
+                    list.Add(new XElement("output", new XAttribute("expression", e), new XAttribute("newline", "True"))); return; }
                 case Shape.Process: case Shape.Preparation: case Shape.Subprocess: case Shape.ManualWork:
                     if (b.ActionId == "customRule") return; // the action above already ran this rule, and the runner runs it once
                     if (rule.Length == 0) { if (!string.IsNullOrWhiteSpace(b.Label)) list.Add(Comment(b.Label)); return; }
@@ -1025,6 +1096,10 @@ static class Formats {
             if (!int.TryParse(b.ActionId, out type)) throw Unsupported("\"" + Engine.Name(b) + "\" fonksiyonunda işlem seçilmemiş.");
             var a = (b.Settings ?? "").Split(';').Select(x => x.Trim()).ToList();
             Func<int, string> arg = i => { if (i >= a.Count || a[i].Length == 0) throw Unsupported("\"" + Engine.Name(b) + "\" fonksiyonunun girdileri eksik."); return ToFlowExpr(a[i]); };
+            if (type == LessonExamples.OwnFormula) { // the formula as an assignment, as the runner does it
+                foreach (var raw in Engine.Statements(key + " = " + LessonExamples.OwnExpression(b))) Assignments(raw, list);
+                return;
+            }
             string p = FreshPrefix("fn");
             switch (type) {
                 case 0: Declare(key, "Real"); list.Add(Assignment(key, "(" + arg(0) + ") ^ (" + arg(1) + ")")); return;
@@ -1112,10 +1187,10 @@ static class Formats {
             if (op == "=" && expr.StartsWith("=")) throw Unsupported("'" + statement + "' bir karşılaştırma. Değer vermek için tek = kullan."); // as the runner stops
             // true/false: a Boolean keeps it; any other variable gets 1 or 0, as the runner stores it (Flowgorithm puts no True in a number)
             if (op == "=" && (IsFlagName(name) || Arithmetic.IsBoolean(expr) || IsTruth(expr) || IsFlag(ExprReader.Read(ToFlowExpr(expr, false), true)))) {
-                if (IsFlagName(name)) { list.Add(Assignment(name, FlowFlag(expr))); return; }
+                if (IsFlagName(name)) { string f = Guard(FlowFlag(expr), list); list.Add(Assignment(name, f)); return; }
                 string t;
                 if (!(VarType.TryGetValue(name, out t) && t == "String")) {
-                    Declare(name, "Real"); list.Add(If(FlowFlag(expr), L(Assignment(name, "1")), L(Assignment(name, "0")))); return;
+                    Declare(name, "Real"); string f = Guard(FlowFlag(expr), list); list.Add(If(f, L(Assignment(name, "1")), L(Assignment(name, "0")))); return;
                 }
             }
             // a quoted piece or a text call makes the variable a String; otherwise Flowgorithm rejects the file
@@ -1159,7 +1234,8 @@ static class Formats {
                 string init = kv[1].Trim();
                 bool text = init.Length >= 2 && (init[0] == '"' || init[0] == '\'') && init[init.Length - 1] == init[0];
                 Declare(name, text ? "String" : declared ?? "Real");
-                assigns.Add(Assignment(name, text ? FlowString(init.Substring(1, init.Length - 2)) : declared == "Boolean" ? FlowFlag(init) : ToFlowExpr(init)));
+                string value = text ? FlowString(init.Substring(1, init.Length - 2)) : declared == "Boolean" ? Guard(FlowFlag(init), assigns) : ToFlowExpr(init);
+                assigns.Add(Assignment(name, value));
             }
         }
     }
@@ -1175,9 +1251,11 @@ static class Formats {
     static void RenameForFlow(FlowWriter w, List<XElement> all) {
         var bad = w.VarOrder.Concat(w.ArrayDecl.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Where(n => !FlowName(n)).ToList();
         if (bad.Count == 0) return;
-        foreach (var n in bad) // these are also the operators and True/False in the file, so a new name could not be told apart
-            if (new[] { "and", "or", "not", "mod", "true", "false" }.Contains(n, StringComparer.OrdinalIgnoreCase))
-                throw new InvalidDataException("Flowgorithm'e aktarılamadı: \"" + n + "\" Flowgorithm'de bir işlem adı, değişken adı olamaz. Değişkenin adını değiştir.");
+        // and, or, not and mod are renamed like any other: the file writes the operators as &&, ||, ! and %. True and False
+        // are in the file as values, so a variable of that name could not be told apart from them.
+        foreach (var n in bad)
+            if (n.Equals("true", StringComparison.OrdinalIgnoreCase) || n.Equals("false", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Flowgorithm'e aktarılamadı: \"" + n + "\" Flowgorithm'de bir değer (doğru/yanlış), değişken adı olamaz. Değişkenin adını değiştir.");
         var elements = all.SelectMany(x => x.DescendantsAndSelf()).ToList();
         var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // every word in the file, so a new name meets none of them
         foreach (var at in elements.SelectMany(x => x.Attributes())) foreach (Match m in Regex.Matches(at.Value, @"[\p{L}_][\p{L}\p{Nd}_]*")) taken.Add(m.Value);
@@ -1257,23 +1335,45 @@ static class Formats {
         return -1;
     }
     static string Inner(string group) { return group.Substring(1, group.Length - 2); }
+    // round as the writer spells it: (ToReal(ToFixed(a * 1.0, 2))), (ToReal(ToFixed(a / 10, 1)) * 10), (ToReal(ToFixed(a / 10, Int((d) + 1))) * 10)
+    static string RoundBack(string s, int i, string a, out int len) {
+        len = 0; string lead = "(ToReal(ToFixed(" + a; int p = i + lead.Length;
+        Func<string, bool> at = t => string.CompareOrdinal(s, p, t, 0, t.Length) == 0;
+        string x = CollapseOwn(Inner(a), false);
+        if (at(" / 10, 1)) * 10)")) { len = lead.Length + " / 10, 1)) * 10)".Length; return "round(" + x + ")"; }
+        if (at(" / 10, Int(")) {
+            int g = p + " / 10, Int(".Length, e = GroupEnd(s, g); const string tail = " + 1))) * 10)";
+            if (e > 0 && string.CompareOrdinal(s, e, tail, 0, tail.Length) == 0) { len = e + tail.Length - i; return "round(" + x + ", " + CollapseOwn(Inner(s.Substring(g, e - g)), false) + ")"; }
+        }
+        if (at(" * 1.0, ")) {
+            int d0 = p + " * 1.0, ".Length, d1 = d0; while (d1 < s.Length && char.IsDigit(s[d1])) d1++;
+            if (d1 > d0 && string.CompareOrdinal(s, d1, ")))", 0, 3) == 0) { len = d1 + 3 - i; return "round(" + x + ", " + s.Substring(d0, d1 - d0) + ")"; }
+        }
+        return null;
+    }
     static string CollapseOwn(string s, bool ceilingPass) {
         var sb = new StringBuilder(); char q = '\0';
         for (int i = 0; i < s.Length; ) {
             char c = s[i];
             if ((c == '"' || c == '\'') && (q == '\0' || q == c)) { q = q == '\0' ? c : '\0'; sb.Append(c); i++; continue; }
             string call = null; int len = 0;
-            if (q == '\0' && c == '(') {
+            bool callBracket = i > 0 && (char.IsLetterOrDigit(s[i - 1]) || s[i - 1] == '_'); // ToString(ToReal(... is a call, not a form of ours
+            if (q == '\0' && c == '(' && !callBracket) {
                 Func<string, string> groupAfter = lead => { if (string.CompareOrdinal(s, i, lead, 0, lead.Length) != 0) return null; int e = GroupEnd(s, i + lead.Length); return e < 0 ? null : s.Substring(i + lead.Length, e - i - lead.Length); };
                 Func<string, bool> here = t => string.CompareOrdinal(s, i, t, 0, t.Length) == 0;
                 string a;
                 if (ceilingPass) {
                     if ((a = groupAfter("(-floor(-")) != null && here("(-floor(-" + a + "))")) { call = "ceiling(" + CollapseOwn(Inner(a), true) + ")"; len = ("(-floor(-" + a + "))").Length; }
-                } else if ((a = groupAfter("(Int(")) != null && here(FlowFloor(a))) { call = "floor(" + CollapseOwn(Inner(a), false) + ")"; len = FlowFloor(a).Length; }
+                } else if ((a = groupAfter("(ToReal(ToFixed(")) != null && (call = RoundBack(s, i, a, out len)) != null) { }
+                else if ((a = groupAfter("(Int(")) != null && here(FlowFloorInt(a))) { call = "floor(" + CollapseOwn(Inner(a), false) + ")"; len = FlowFloorInt(a).Length; }
                 else if ((a = groupAfter("(Sgn")) != null) {
+                    string fl = FlowFloor(a), tr = FlowTrunc(a);
+                    if (here(fl)) { call = "floor(" + CollapseOwn(Inner(a), false) + ")"; len = fl.Length; }
+                    else if (here(tr)) { call = "int(" + CollapseOwn(Inner(a), false) + ")"; len = tr.Length; }
                     string one = "(Sgn" + a + " * Int(Abs" + a + " + 0.5))", lead2 = "(Sgn" + a + " * Int(Abs" + a + " * 10 ^ ";
                     string dg = groupAfter(lead2);
-                    if (here(one)) { call = "round(" + CollapseOwn(Inner(a), false) + ")"; len = one.Length; }
+                    if (call != null) { }
+                    else if (here(one)) { call = "round(" + CollapseOwn(Inner(a), false) + ")"; len = one.Length; }
                     else if (dg != null) {
                         string two = lead2 + dg + " + 0.5) / 10 ^ " + dg + ")";
                         if (here(two)) { call = "round(" + CollapseOwn(Inner(a), false) + ", " + CollapseOwn(Inner(dg), false) + ")"; len = two.Length; }
@@ -1304,7 +1404,7 @@ static class Formats {
     }
     static string FromFlowExpr(string s) {
         s = (s ?? "").Trim();
-        if (s.IndexOf("(Int(", StringComparison.Ordinal) >= 0 || s.IndexOf("(Sgn", StringComparison.Ordinal) >= 0 || s.IndexOf("(2.718281828459045 ^ ", StringComparison.Ordinal) >= 0 || s.IndexOf("(Abs(", StringComparison.Ordinal) >= 0)
+        if (s.IndexOf("(Int(", StringComparison.Ordinal) >= 0 || s.IndexOf("(Sgn", StringComparison.Ordinal) >= 0 || s.IndexOf("(2.718281828459045 ^ ", StringComparison.Ordinal) >= 0 || s.IndexOf("(Abs(", StringComparison.Ordinal) >= 0 || s.IndexOf("(ToReal(ToFixed(", StringComparison.Ordinal) >= 0)
             s = CollapseOwn(CollapseOwn(s, false), true);
         var sb = new StringBuilder(); var parts = Regex.Split(s, "(\"[^\"]*\")");
         foreach (var p in parts) {

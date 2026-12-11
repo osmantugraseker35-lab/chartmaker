@@ -3,12 +3,14 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 namespace Akis {
 static class LessonExamples {
-    static readonly string[] Functions={"Üs al","Karekök al","Logaritma (10 tabanında)","Bugünün tarihini al","Metni büyük harfe çevir","Metnin uzunluğunu bul","Doğrusal arama","İkili arama","Kabarcık sıralama","Seçmeli sıralama","Eklemeli sıralama","Metni sayıya çevir","Hızlı sıralama","Birleştirme sıralaması"};
-    static readonly string[] Arguments={"2;3","25","100","","merhaba","merhaba","7;9;2;7;4","7;2;4;7;9","9;2;7;4","9;2;7;4","9;2;7;4","42","9;2;7;4","9;2;7;4"};
+    static readonly string[] Functions={"Üs al","Karekök al","Logaritma (10 tabanında)","Bugünün tarihini al","Metni büyük harfe çevir","Metnin uzunluğunu bul","Doğrusal arama","İkili arama","Kabarcık sıralama","Seçmeli sıralama","Eklemeli sıralama","Metni sayıya çevir","Hızlı sıralama","Birleştirme sıralaması","Kendim yazacağım"};
+    static readonly string[] Arguments={"2;3","25","100","","merhaba","merhaba","7;9;2;7;4","7;2;4;7;9","9;2;7;4","9;2;7;4","9;2;7;4","42","9;2;7;4","9;2;7;4","2;3"};
     static TextBox TextField(Form f,string label,string value,int y){f.Controls.Add(new Label{Text=label,Left=14,Top=y,Width=465});var t=new TextBox{Text=value,Left=14,Top=y+23,Width=465};f.Controls.Add(t);return t;}
     static Button ButtonAt(Form f,string label,int x,int y,DialogResult result){var b=new Button{Text=label,Left=x,Top=y,Width=112,Height=30,DialogResult=result};f.Controls.Add(b);return b;}
     static Form Dialog(string title,int height){return new Form{Text=title,ClientSize=new Size(495,height),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false};}
@@ -35,11 +37,26 @@ static class LessonExamples {
             }
             if(box.Kind==Shape.Start){Action show=()=>settings.Enabled=pick.SelectedIndex==0;pick.SelectedIndexChanged+=(s,e)=>show();show();}
             int bottom=function?252:window?247:174;
-            f.AcceptButton=ButtonAt(f,"Uygula",367,bottom,DialogResult.OK);
-            f.CancelButton=ButtonAt(f,"Vazgeç",249,bottom,DialogResult.Cancel);
+            // "Kendim yazacağım": a Function's own formula, or statements a Start or Window runs before its own work; any length
+            var own=new TextBox{Text=Regex.Replace(box.Custom??"","\r?\n","\r\n"),Left=14,Width=465,Height=96,Multiline=true,ScrollBars=ScrollBars.Vertical,AcceptsReturn=true,MaxLength=0};
+            var ownLabel=new Label{Left=14,Width=465,Height=20,Text=function?"Formül: girdileri a, b, c… diye kullan (ör. a ^ 2 + b * 3)":"Önce çalışacak işlemler (ör. sayac += 1; toplam = 0)"};
+            int checkTop=window?bottom+36:bottom;
+            var ownCheck=function?null:new CheckBox{Text="Kendim yazacağım",Left=14,Top=checkTop,Width=300,Checked=!String.IsNullOrWhiteSpace(box.Custom)};
+            f.Controls.Add(ownLabel);f.Controls.Add(own);if(ownCheck!=null)f.Controls.Add(ownCheck);
+            var ok=ButtonAt(f,"Uygula",367,bottom,DialogResult.OK);var cancel=ButtonAt(f,"Vazgeç",249,bottom,DialogResult.Cancel);
+            f.AcceptButton=ok;f.CancelButton=cancel;
+            Func<bool> ownShown=()=>function?pick.SelectedIndex==OwnFormula:ownCheck.Checked;
+            Action layout=()=>{
+                bool shown=ownShown();int y=function?bottom:checkTop+28;
+                ownLabel.Top=y;own.Top=y+22;ownLabel.Visible=own.Visible=shown;
+                ok.Top=cancel.Top=shown?y+128:function?y:y+4;f.ClientSize=new Size(495,ok.Top+46);
+            };
+            if(function)pick.SelectedIndexChanged+=(s,e)=>layout();else ownCheck.CheckedChanged+=(s,e)=>layout();
+            layout();
             if(f.ShowDialog(owner)!=DialogResult.OK)return;
             string action=function?pick.SelectedIndex.ToString():window?new[]{"","text","click"}[pick.SelectedIndex]:new[]{"","zero","message"}[pick.SelectedIndex];
-            modify(()=>{box.Label=label.Text;box.ActionId=action;if(pick.SelectedIndex==0 || function||window)box.Settings=settings.Text.Trim();else box.Settings="";if(variable!=null)box.Rule=variable.Text.Trim();box.Picture=picture;});
+            string custom=ownShown()?own.Text.Trim():"";
+            modify(()=>{box.Label=label.Text;box.ActionId=action;if(pick.SelectedIndex==0 || function||window)box.Settings=settings.Text.Trim();else box.Settings="";if(variable!=null)box.Rule=variable.Text.Trim();box.Picture=picture;box.Custom=custom;});
         }
     }
     public static string WindowInput(IWin32Window owner,Box box){
@@ -64,9 +81,38 @@ static class LessonExamples {
         go.Click+=(s,e)=>{double value;if(!Engine.ReadsText(box) && !Engine.ReadNumber(field.Text,out value)){f.DialogResult=DialogResult.None;MessageBox.Show(f,"Geçerli bir sayı gir.");field.Focus();}};
         return f.ShowDialog(owner)==DialogResult.OK?field.Text:null;
     }
+    public const int OwnFormula=14; // "Kendim yazacağım": Box.Custom is the formula, its inputs are a, b, c...
+    // The formula with every input written in place of its letter (a the first input, b the second, ...), outside quoted text;
+    // a word followed by ( or [ is a function or an array, so it stays. A letter with no input is a variable of the chart.
+    internal static string OwnExpression(Box box){
+        string formula=(box.Custom??"").Replace("\r"," ").Replace("\n"," ").Trim(); // one expression, however many lines it takes
+        if(formula.Length==0)throw new FormatException("Fonksiyonun formülünü yaz. Örnek: a ^ 2 + b * 3");
+        string settings=(box.Settings??"").Trim();
+        string[] inputs=settings.Length==0?new string[0]:settings.Split(';').Select(x=>x.Trim()).ToArray();
+        var sb=new StringBuilder();char q='\0';
+        for(int i=0;i<formula.Length;){
+            char c=formula[i];
+            if((c=='"'||c=='\'')&&(q=='\0'||q==c)){q=q=='\0'?c:'\0';sb.Append(c);i++;continue;}
+            if(q!='\0'||!(char.IsLetter(c)||c=='_')||(i>0&&(char.IsLetterOrDigit(formula[i-1])||formula[i-1]=='_'))){sb.Append(c);i++;continue;}
+            int j=i;while(j<formula.Length&&(char.IsLetterOrDigit(formula[j])||formula[j]=='_'))j++;
+            int k=j;while(k<formula.Length&&char.IsWhiteSpace(formula[k]))k++;
+            bool named=k<formula.Length&&(formula[k]=='('||formula[k]=='[');
+            int at=j-i==1&&c>='a'&&c<='z'?c-'a':-1;
+            if(at>=0&&at<inputs.Length&&!named){
+                string input=inputs[at];
+                if(input.Length==0)throw new FormatException("Fonksiyonun "+(at+1)+". girdisi boş.");
+                if(Regex.IsMatch(input,@"^-?\d+,\d+$"))input=input.Replace(',','.'); // 2,5 is a number here too, not two arguments
+                sb.Append(Regex.IsMatch(input,@"^(?:""[^""]*""|'[^']*'|[\p{L}_][\p{L}\p{Nd}_]*|\d+(?:\.\d+)?)$")?input:"("+input+")");
+            }
+            else sb.Append(formula,i,j-i);
+            i=j;
+        }
+        return sb.ToString();
+    }
     public static string Function(Box box,Dictionary<string,double> numbers,Dictionary<string,string> texts){
         int type;if(!int.TryParse(box.ActionId,out type)||type<0||type>=Functions.Length)throw new FormatException("Fonksiyon şeklinden bir işlem seç.");
         string key=String.IsNullOrWhiteSpace(box.Rule)?"sonuc":box.Rule;Engine.CheckName(key);
+        if(type==OwnFormula)return Engine.ApplyCurrent(key+" = "+OwnExpression(box),numbers,texts); // as an assignment: numbers, text and true/false alike
         string[] a=(box.Settings??"").Split(';').Select(x=>x.Trim()).ToArray();
         Func<int,double> num=i=>{if(i>=a.Length)throw new FormatException("Fonksiyonun girdileri eksik.");return Arithmetic.Value(a[i],numbers);};
         string value;if(!texts.TryGetValue(a[0],out value))value=a[0].Trim('"');
@@ -79,13 +125,13 @@ static class LessonExamples {
             case 4:output=value.ToUpper(System.Globalization.CultureInfo.GetCultureInfo("tr-TR"));break;
             case 5:result=value.Length;break;
             case 6:case 7:var target=num(0);var data=a.Skip(1).Select(x=>Arithmetic.Value(x,numbers)).ToArray();result=Search(data,target,type==7);break;
-            case 11:if(!Engine.ReadNumber(value,out result))throw new FormatException("Metin bir sayıya dönüştürülemedi.");break;
+            case 11:if(!Engine.ReadNumber(value,out result))throw new FormatException("Metin bir sayıya dönüştürülemedi.");result=Arithmetic.R(result);break;
             default:var list=a.Select(x=>Arithmetic.Value(x,numbers)).ToArray();Sort(list,type);output=String.Join("; ",list.Select(Engine.Number));break;
         }
         if(output!=null){texts[key]=output;numbers.Remove(key);}else{result=Engine.FitCurrent(key,result);numbers[key]=result;texts.Remove(key);output=Engine.Number(result);} // an Integer target keeps the whole part
         return key+" = "+output;
     }
-    static double Finite(double value){if(Double.IsNaN(value)||Double.IsInfinity(value))throw new FormatException("Bu sayı için işlem tanımlı değil.");return (double)value;}
+    static double Finite(double value){if(Double.IsNaN(value)||Double.IsInfinity(value))throw new FormatException("Bu sayı için işlem tanımlı değil.");return Arithmetic.R(value);} // 15 digits, as every number (Arithmetic.R)
     static int Search(double[] items,double target,bool binary){
         if(!binary)return Array.IndexOf(items,target);
         for(int i=1;i<items.Length;i++)if(items[i-1]>items[i])throw new FormatException("İkili arama için liste küçükten büyüğe sıralanmalı.");

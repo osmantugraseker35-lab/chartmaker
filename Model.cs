@@ -23,6 +23,7 @@ public class Box {
     public string ActionId="";
     public string Settings="";
     public string Picture="";
+    public string Custom="";        // "Kendim yazacağım": statements the shape runs before its own work; a Function's own formula
     public bool Breakpoint;
     public bool WhiteFill;
     public int Fill = -1;           // ARGB override, -1 => palette default
@@ -126,7 +127,7 @@ public class Chart {
         return sb == null ? s : sb.ToString();
     }
     public void Sanitize() {
-        foreach (var b in Boxes) { if (b == null) continue; b.Id = CleanText(b.Id); b.Label = CleanText(b.Label); b.Rule = CleanText(b.Rule); b.ActionId = CleanText(b.ActionId); b.Settings = CleanText(b.Settings); b.Picture = CleanText(b.Picture); }
+        foreach (var b in Boxes) { if (b == null) continue; b.Id = CleanText(b.Id); b.Label = CleanText(b.Label); b.Rule = CleanText(b.Rule); b.ActionId = CleanText(b.ActionId); b.Settings = CleanText(b.Settings); b.Picture = CleanText(b.Picture); b.Custom = CleanText(b.Custom); }
         foreach (var e in Edges) { if (e == null) continue; e.From = CleanText(e.From); e.To = CleanText(e.To); e.Label = CleanText(e.Label); }
     }
 

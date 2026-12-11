@@ -16,20 +16,23 @@ class Arithmetic {
     Arithmetic(string text,Dictionary<string,double> variables,Dictionary<string,string> strings){this.text=text;this.variables=variables;this.strings=strings;}
     public static double Value(string text,Dictionary<string,double> variables){return Value(text,variables,null);}
     public static double Value(string text,Dictionary<string,double> variables,Dictionary<string,string> strings){
-        if(text.Length>512)throw new FormatException("İfade en fazla 512 karakter olabilir.");
         var reader=new Arithmetic(text,variables,strings);var value=reader.Sum();reader.Space();
         if(reader.pos!=text.Length)throw new FormatException("İfade okunamadı: "+text.Substring(reader.pos));return value;
     }
     void Space(){while(pos<text.Length && char.IsWhiteSpace(text[pos]))pos++;}
     bool Take(char c){Space();if(pos>=text.Length || text[pos]!=c)return false;pos++;return true;}
-    double Sum(){double value=Product();while(true){if(Take('+'))value+=Product();else if(Take('-'))value-=Product();else return value;}}
+    // Flowgorithm keeps 15 significant digits of every number it makes (a literal, a result, a function value) and compares
+    // them exactly: 0.1 + 0.2 - 0.3 is 0 and 1 / 3 * 3 == 1 is false there, and so here (tried in Flowgorithm 4.5).
+    internal static double R(double v){if(v==0||double.IsNaN(v)||double.IsInfinity(v))return v;return double.Parse(v.ToString("G15",CultureInfo.InvariantCulture),NumberStyles.Float,CultureInfo.InvariantCulture);}
+    double Sum(){double value=Product();while(true){if(Take('+'))value=R(value+Product());else if(Take('-'))value=R(value-Product());else return value;}}
     double Product(){double value=Power();while(true){
-        if(Take('*'))value*=Power();
-        else if(Take('/')){double d=Power();if(d==0)throw new MathError("Sıfıra bölme yok.");value/=d;}
-        else if(Take('%')){double d=Power();if(d==0)throw new MathError("Sıfıra bölme yok.");value%=d;}
+        if(Take('*'))value=R(value*Power());
+        else if(Take('/')){double d=Power();if(d==0)throw new MathError("Sıfıra bölme yok.");value=R(value/d);}
+        else if(Take('%')){double d=Power();if(d==0)throw new MathError("Sıfıra bölme yok.");value=R(value%d);}
         else return value;}}
     // Flowgorithm writes powers as a ^ b.
-    double Power(){double value=Atom();if(Take('^')){double e=Power();double r=Math.Pow((double)value,(double)e);if(double.IsNaN(r)||double.IsInfinity(r))throw new MathError("Üs alma sonucu hesaplanamadı.");value=(double)r;}return value;}
+    // 2^2^2... nests: an expression has no length limit, so the depth is what stops it
+    double Power(){double value=Atom();if(Take('^')){if(++depth>48)throw new FormatException("İfade çok derin.");double e=Power();depth--;double r=Math.Pow((double)value,(double)e);if(double.IsNaN(r)||double.IsInfinity(r))throw new MathError("Üs alma sonucu hesaplanamadı.");value=R(r);}return value;}
     public static string ElementKey(string name,double at){
         if(at!=Math.Truncate(at)||at<0)throw new FormatException(name+"[ ] için sıfır veya pozitif tam sayı konumu gerekir.");
         return name+"["+Engine.Number(at)+"]";
@@ -61,7 +64,7 @@ class Arithmetic {
             case "tan":return (double)Math.Tan(d);
             case "log":case "ln":if(v<=0)throw new MathError("Logaritma için pozitif sayı gerekir.");return (double)Math.Log(d);
             case "log10":if(v<=0)throw new MathError("Logaritma için pozitif sayı gerekir.");return Math.Log10(d);
-            case "exp":return (double)Math.Exp(d);
+            case "exp":return Math.Pow(2.71828182845905,d); // e with Flowgorithm's 15 digits: it has no Exp, so the file writes e ^ x
             case "random":if(v<1)throw new FormatException("random(n) için n en az 1 olmalı.");return Dice.Next((int)Math.Min(v,int.MaxValue));
             default:throw new FormatException("Tanımsız değişken: "+name);
         }
@@ -78,6 +81,7 @@ class Arithmetic {
         if(t==null){pos=save;return false;}
         if(!Take(')'))throw new FormatException("Kapanış parantezi eksik.");
         if(!Engine.ReadNumber(t,out value))throw new FormatException("\""+t+"\" bir sayıya çevrilemedi.");
+        value=R(value);
         if(fn!="toreal" && value!=Math.Truncate(value))throw new FormatException("ToInteger(): \""+t+"\" bir tam sayı değil.");
         return true;
     }
@@ -103,7 +107,7 @@ class Arithmetic {
                         else if(strings==null||!(strings.TryGetValue(arg,out t)||Engine.TextElement(arg,variables,strings,out t)))throw new FormatException((code?"toCode()":"len()")+" için metin gerekir: "+arg);
                         if(!Take(')'))throw new FormatException("Kapanış parantezi eksik.");
                         if(code){if(t.Length==0)throw new FormatException("toCode() için boş metin olmaz.");value=t[0];}else value=t.Length;
-                    }else if(String.Equals(name,"pi",StringComparison.OrdinalIgnoreCase)){if(!Take(')'))throw new FormatException("Kapanış parantezi eksik.");value=(double)Math.PI;}
+                    }else if(String.Equals(name,"pi",StringComparison.OrdinalIgnoreCase)){if(!Take(')'))throw new FormatException("Kapanış parantezi eksik.");value=R(Math.PI);}
                     else if(String.Equals(name,"size",StringComparison.OrdinalIgnoreCase)){ // Flowgorithm Size(a): number of elements
                         Space();int a=pos;while(pos<text.Length && (char.IsLetterOrDigit(text[pos])||text[pos]=='_'))pos++;
                         string array=text.Substring(a,pos-a);if(!Take(')'))throw new FormatException("Size() bir dizi adı alır. Örnek: Size(liste)");
@@ -113,7 +117,7 @@ class Arithmetic {
                     else{fnDepth++;double arg=Sum(),second=0;bool two=Take(',');if(two)second=Sum();fnDepth--;if(!Take(')'))throw new FormatException("Kapanış parantezi eksik.");
                         if(two){if(!String.Equals(name,"tofixed",StringComparison.OrdinalIgnoreCase)&&!String.Equals(name,"round",StringComparison.OrdinalIgnoreCase))throw new FormatException(name+"() tek değer alır.");
                             if(second<0||second>20||second!=Math.Truncate(second))throw new FormatException("Ondalık basamak sayısı 0 ile 20 arasında tam sayı olmalı.");value=RoundTo(arg,(int)second);}
-                        else value=Fn(name,arg);}
+                        else value=R(Fn(name,arg));}
                 }
                 else if(pos<text.Length && text[pos]=='['){
                     pos++;fnDepth++;double at=Sum();fnDepth--;if(!Take(']'))throw new FormatException("Kapanış köşeli parantezi eksik.");
@@ -122,12 +126,13 @@ class Arithmetic {
                 else if(variables.TryGetValue(name,out value)){}
                 else if(String.Equals(name,"true",StringComparison.OrdinalIgnoreCase)||name=="doğru")value=1;
                 else if(String.Equals(name,"false",StringComparison.OrdinalIgnoreCase)||name=="yanlış")value=0;
-                else if(String.Equals(name,"pi",StringComparison.OrdinalIgnoreCase))value=(double)Math.PI;
+                else if(String.Equals(name,"pi",StringComparison.OrdinalIgnoreCase))value=R(Math.PI);
                 else throw new FormatException("Tanımsız değişken: "+name);
             }else{
                 // a comma is a double mark (3,5) except between function arguments (ToFixed(x, 2))
                 while(pos<text.Length && (char.IsDigit(text[pos])||text[pos]=='.'||(text[pos]==',' && fnDepth==0 && pos+1<text.Length && char.IsDigit(text[pos+1]))))pos++;
                 if(!double.TryParse(text.Substring(start,pos-start).Replace(',','.'),NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out value))throw new FormatException("Sayı veya değişken bekleniyor.");
+                value=R(value); // 1.0000000000000001 is 1, as Flowgorithm reads it
             }
         }
         depth--;return value;
@@ -155,7 +160,6 @@ class Arithmetic {
         return "ciftmi("+match.Groups["value"].Value+")";
     }
     public static bool Compare(string condition,Dictionary<string,double> variables,Dictionary<string,string> strings=null){
-        if(condition.Length>512)throw new FormatException("Koşul en fazla 512 karakter olabilir.");
         return Condition(condition,variables,strings,0);
     }
     static bool TryText(string operand,Dictionary<string,double> vars,Dictionary<string,string> strings,out string text){
@@ -184,9 +188,17 @@ class Arithmetic {
         foreach(var op in new[]{"||","&&","^"}){
             int n=FindOperator(test,op);if(n<0)continue;
             if(op=="^" && !(IsLogical(test.Substring(0,n)) && IsLogical(test.Substring(n+1))))continue; // otherwise ^ is a power inside a number
-            bool a=Condition(test.Substring(0,n),vars,strings,depth+1);string b=test.Substring(n+op.Length);
-            if(op=="||")return a||Condition(b,vars,strings,depth+1);if(op=="&&")return a&&Condition(b,vars,strings,depth+1);
-            return a^Condition(b,vars,strings,depth+1);
+            if(op=="||"||op=="&&"){ // a || b || c ... one part after another, so a long chain is not a deep one
+                string rest=test;
+                for(int m=n;m>=0;m=FindOperator(rest,op)){
+                    bool part=Condition(rest.Substring(0,m),vars,strings,depth+1);
+                    if(op=="||"?part:!part)return part; // decided: the runner stops here
+                    rest=rest.Substring(m+op.Length);
+                }
+                return Condition(rest,vars,strings,depth+1);
+            }
+            bool a=Condition(test.Substring(0,n),vars,strings,depth+1);
+            return a^Condition(test.Substring(n+op.Length),vars,strings,depth+1);
         }
         if(test.StartsWith("!") && !test.StartsWith("!="))return !Condition(test.Substring(1),vars,strings,depth+1);
         if(String.Equals(test,"true",StringComparison.OrdinalIgnoreCase)||test=="doğru")return true;if(String.Equals(test,"false",StringComparison.OrdinalIgnoreCase)||test=="yanlış")return false;
@@ -195,7 +207,7 @@ class Arithmetic {
             double value=Value(parity.Groups["value"].Value,vars,strings);
             // x % 2 == 0 / == 1 on a fraction is simply false, as in Flowgorithm
             bool isEven=String.Equals(parity.Groups["name"].Value,"ciftmi",StringComparison.OrdinalIgnoreCase);
-            double rest=value%2; // same tolerance as x % 2 == 0 written out, so sqrt(7)^2 - 7 counts as even both ways
+            double rest=R(value%2); // the same 15 digits as x % 2 == 0 written out
             return isEven?NumberCompare(rest,0)==0:NumberCompare(Math.Abs(rest),1)==0;
         }
         int at=-1;string comparison=null;foreach(var candidate in new[]{"==","!=","<>",">=","<=",">","<","="}){
@@ -213,17 +225,17 @@ class Arithmetic {
         bool lt=TryText(left,vars,strings,out l),rt=TryText(right,vars,strings,out r);int cmp;
         if(lt||rt){if(!lt||!rt)throw new FormatException("Metni bir metinle, sayıyı bir sayıyla karşılaştır.");cmp=String.CompareOrdinal(l,r); // == and != stay exact; < and > follow the Turkish alphabet (Ç after C, not after Z)
             if(cmp!=0){int alpha=String.Compare(l,r,Engine.Turkish,CompareOptions.None);if(alpha!=0)cmp=alpha;}}
-        else{double a=Value(left,vars,strings),b=Value(right,vars,strings);cmp=NumberCompare(a,b);} // whole numbers exactly // 0.1+0.2 == 0.3
+        else{double a=Value(left,vars,strings),b=Value(right,vars,strings);cmp=NumberCompare(a,b);}
         switch(comparison){case ">=":return cmp>=0;case "<=":return cmp<=0;case ">":return cmp>0;case "<":return cmp<0;case "!=":case "<>":return cmp!=0;default:return cmp==0;}
     }
-    // whole numbers exactly; 0.1+0.2 == 0.3
-    static int NumberCompare(double a,double b){return (a==Math.Truncate(a)&&b==Math.Truncate(b))||Math.Abs(a-b)>1e-12*Math.Max(1,Math.Max(Math.Abs(a),Math.Abs(b)))?a.CompareTo(b):0;}
+    static int NumberCompare(double a,double b){return a.CompareTo(b);} // exactly, as Flowgorithm: the 15 digits (R) already make 0.1 + 0.2 equal 0.3
 }
 class Engine {
     static readonly Regex Assignment = new Regex(@"^\s*(?<name>[\p{L}_][\p{L}\p{Nd}_]*(?:\s*\[[^\]]+\])?)\s*(?<op><<=|>>=|&=|\|=|\^=|\+=|-=|\*=|/=|%=|=)\s*(?<expr>.+?)\s*$");
     static readonly Regex Increment = new Regex(@"^\s*(?:(?<pre>\+\+|--)\s*(?<first>[\p{L}_][\p{L}\p{Nd}_]*)|(?<second>[\p{L}_][\p{L}\p{Nd}_]*)\s*(?<post>\+\+|--))\s*$");
     static long Whole(double value){if(value!=Math.Truncate(value)||value<long.MinValue||value>long.MaxValue)throw new FormatException("Bit işlemleri için 64 bit aralığında tam sayı gerekir.");return (long)value;}
     static string ApplyAssignments(string rule,Dictionary<string,double> numbers,Dictionary<string,string> texts){return ApplyAssignments(rule,numbers,texts,null);}
+    internal static string ApplyCurrent(string rule,Dictionary<string,double> numbers,Dictionary<string,string> texts){return ApplyAssignments(rule,numbers,texts,current);} // with the running chart's types
     static string ApplyAssignments(string rule,Dictionary<string,double> numbers,Dictionary<string,string> texts,Dictionary<string,string> types){
         var staged=new Dictionary<string,double>(numbers,StringComparer.OrdinalIgnoreCase);
         var stagedText=new Dictionary<string,string>(texts,StringComparer.OrdinalIgnoreCase);
@@ -257,6 +269,7 @@ class Engine {
                     case "&=":value=Whole(old)&Whole(value);break;case "|=":value=Whole(old)|Whole(value);break;case "^=":value=Whole(old)^Whole(value);break;
                     case "<<=":case ">>=":long bits=Whole(old),count=Whole(value);if(count<0||count>63)throw new FormatException("Kaydırma miktarı 0 ile 63 arasında olmalı.");value=op=="<<="?bits<<(int)count:bits>>(int)count;break;}
             }
+            value=Arithmetic.R(value); // x += 0.1: the 15 digits Flowgorithm keeps
             if(double.IsNaN(value)||double.IsInfinity(value))throw new FormatException("Sonuç hesaplanamadı: sayı sonsuza gitti ya da tanımsız.");
             value=Fit(name,value,types);
             staged[name]=value;stagedText.Remove(name);if(!changed.Contains(name,StringComparer.OrdinalIgnoreCase))changed.Add(name);
@@ -394,8 +407,8 @@ class Engine {
     public static string Number(double value){
         if(double.IsNaN(value)||double.IsInfinity(value))return "∞";
         if(value==0)return "0"; // also -0
-        // whole numbers print every digit (20! = 2432902008176640000); beyond 64 bits, 1,2E+30 style as in Flowgorithm
-        if(value==Math.Truncate(value) && Math.Abs(value)<9.2e18)return ((long)value).ToString(CultureInfo.InvariantCulture);
+        // 15 digits, as Flowgorithm prints a Real: 20! is 2,43290200817664E+18 there (a whole number below 1E+15 prints in full anyway)
+        if(value==Math.Truncate(value) && Math.Abs(value)<1e15)return ((long)value).ToString(CultureInfo.InvariantCulture);
         return value.ToString("G15",Turkish);
     }
     public Engine(Chart model){
@@ -693,6 +706,8 @@ class Engine {
             if(rule.Length==0)throw new FormatException("Özel işlem boş. Örnek: sayi += 5");
             log+=" → "+ApplyAssignments(rule,Variables,TextValues,Types);
         }
+        // "Kendim yazacağım" on a shape with work of its own (input, window, wait, start): it runs first. A Function uses it as its formula.
+        if(!String.IsNullOrWhiteSpace(node.Custom) && node.Kind!=Shape.Function)log+=" → "+ApplyAssignments(node.Custom.Trim(),Variables,TextValues,Types);
         if(node.Kind==Shape.End){Steps++;Finished=true;return log;}
         if(IsBranch(node.Kind)){
             var yes=exits.Where(e=>IsYes(e.Label)).ToList();
@@ -723,7 +738,7 @@ class Engine {
             if(node.Kind==Shape.Function){log+=" → "+LessonExamples.Function(node,Variables,TextValues);}
             else if(Input && ReadsText(node)){string name=Target(rule.Length==0?"metin":rule,Variables,TextValues);TextValues[name]=input??"";Variables.Remove(name);log+=" → "+name+" = "+TextValues[name];}
             else if(ReadsBoolean){bool flag;if(!ReadBoolean(input,out flag))throw new FormatException("true ya da false gir.");string name=Target(rule,Variables,TextValues);Variables[name]=flag?1:0;TextValues.Remove(name);log+=" → "+name+" = "+(flag?"true":"false");}
-            else if(Input){double number;if(!ReadNumber(input,out number))throw new FormatException("Geçerli bir sayı gir.");
+            else if(Input){double number;if(!ReadNumber(input,out number))throw new FormatException("Geçerli bir sayı gir.");number=Arithmetic.R(number);
                 if(node.ActionId=="integer" && Math.Truncate(number)!=number)throw new FormatException("Geçerli bir tam sayı gir.");
                 string name=Target(rule.Length==0?"sayi":rule,Variables,TextValues);number=Fit(name,number,Types);Variables[name]=number;TextValues.Remove(name);log+=" → "+name+" = "+Number(number);}
             else if(node.Kind==Shape.Delay){log+=" → "+Number(node.DelaySeconds)+" saniye";}
