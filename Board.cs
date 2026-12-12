@@ -40,8 +40,12 @@ class Board:Control {
 
     public void UpdateState(){Invalidate();if(State!=null)State();}
     void Modified(){UpdateState();if(Changed!=null)Changed();}
+    void Front(Box b){if(b!=null && Sel.Remove(b))Sel.Insert(0,b);}
     void Remember(){undo.Add(Doc.Copy());if(undo.Count>80)undo.RemoveAt(0);redo.Clear();}
-    public void Modify(Action action){Remember();action();Modified();}
+    public void Modify(Action action){
+        var keep=redo.ToList();Remember();action();
+        if(undo[undo.Count-1].ToBytes().SequenceEqual(Doc.Copy().ToBytes())){undo.RemoveAt(undo.Count-1);redo.AddRange(keep);UpdateState();return;} // aligning shapes already in line is no change
+        Modified();}
     public void Reset(Chart doc){Doc=doc;undo.Clear();redo.Clear();ClearSelection();Fit();}
 
     void ClearSelection(){Erasing=false;Sel.Clear();Source=null;Wire=null;Linking=false;Cursor=Cursors.Default;}
@@ -53,7 +57,7 @@ class Board:Control {
     public void History(bool back){var a=back?undo:redo;var b=back?redo:undo;if(a.Count==0)return;b.Add(Doc.Copy());Doc=a[a.Count-1];a.RemoveAt(a.Count-1);ClearSelection();Modified();}
 
     public void Remove(){
-        if(Sel.Count>0){var pick=Sel.ToList();Modify(delegate{foreach(var b in pick){Doc.Edges.RemoveAll(e=>e.From==b.Id || e.To==b.Id);Doc.Boxes.Remove(b);}Sel.Clear();});}
+        if(Sel.Count>0){var pick=Sel.ToList();if(Source!=null && pick.Contains(Source))Source=null;Modify(delegate{foreach(var b in pick){Doc.Edges.RemoveAll(e=>e.From==b.Id || e.To==b.Id);Doc.Boxes.Remove(b);}Sel.Clear();});} // an arrow from a deleted shape would make the file unopenable
         else if(Wire!=null){var w=Wire;Modify(delegate{Doc.Edges.Remove(w);Wire=null;});}
     }
 
@@ -218,6 +222,7 @@ class Board:Control {
     }
     int HitHandle(Point screen){
         var hs=HandlePoints();if(hs.Length==0)return -1;
+        RectangleF shown=Sel[0].Bounds();if(shown.Width*Zoom<28||shown.Height*Zoom<28)return -1; // zoomed far out the handles would cover the shape: it moves instead
         for(int i=0;i<hs.Length;i++){float sx=hs[i].X*Zoom+ox,sy=hs[i].Y*Zoom+oy;
             if(Math.Abs(screen.X-sx)<=7 && Math.Abs(screen.Y-sy)<=7)return i;}
         return -1;
@@ -230,6 +235,7 @@ class Board:Control {
         var p=World(e.Location);
         if(e.Button==MouseButtons.Right){
             if(!InSel(p)){Sel.Clear();var hb=Hit(p);if(hb!=null)Sel.Add(hb);Wire=hb==null?HitEdge(p):null;}
+            else Front(Hit(p)); // Düzenle and the breakpoint act on the shape clicked, not the first selected
             UpdateState();return;
         }
         if(e.Button!=MouseButtons.Left)return;
@@ -242,6 +248,7 @@ class Board:Control {
         if(Linking){
             var b=Hit(p);
             if(b!=null){
+                if(Source!=null && !Doc.Boxes.Contains(Source))Source=null;
                 if(Source==null){Source=b;Sel.Clear();Sel.Add(b);Wire=null;}
                 else if(Source!=b){
                     var from=Source;var dest=b;var existing=Doc.Edges.FirstOrDefault(v=>v.From==from.Id && v.To==dest.Id);
@@ -364,7 +371,7 @@ class Board:Control {
     }
     protected override void OnMouseDoubleClick(MouseEventArgs e){
         base.OnMouseDoubleClick(e);
-        if(e.Button==MouseButtons.Left && !Linking && !Erasing && (Sel.Count>0 || Wire!=null)){dragging=false;Capture=false;if(EditRequested!=null)EditRequested();}
+        if(e.Button==MouseButtons.Left && !Linking && !Erasing && (Sel.Count>0 || Wire!=null)){Front(Hit(World(e.Location)));dragging=false;Capture=false;if(EditRequested!=null)EditRequested();}
     }
 
     protected override void OnPaint(PaintEventArgs e){

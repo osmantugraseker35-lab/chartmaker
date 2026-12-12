@@ -127,7 +127,7 @@ public class Chart {
         return sb == null ? s : sb.ToString();
     }
     public void Sanitize() {
-        foreach (var b in Boxes) { if (b == null) continue; b.Id = CleanText(b.Id); b.Label = CleanText(b.Label); b.Rule = CleanText(b.Rule); b.ActionId = CleanText(b.ActionId); b.Settings = CleanText(b.Settings); b.Picture = CleanText(b.Picture); b.Custom = CleanText(b.Custom); }
+        foreach (var b in Boxes) { if (b == null) continue; b.Id = CleanText(b.Id); b.Label = CleanText(b.Label); b.Rule = CleanText(b.Rule); b.ActionId = CleanText(b.ActionId); b.Settings = CleanText(b.Settings); b.Picture = CleanText(b.Picture); b.Custom = CleanText(b.Custom); if (b.W > 0 && b.W < 1) b.W = 0; if (b.H > 0 && b.H < 1) b.H = 0; } // 1E-07 would break the drawing: the usual size instead
         foreach (var e in Edges) { if (e == null) continue; e.From = CleanText(e.From); e.To = CleanText(e.To); e.Label = CleanText(e.Label); }
     }
 
@@ -220,6 +220,7 @@ static class Style {
 
     public static GraphicsPath Path(Shape shape, RectangleF r) {
         var p = new GraphicsPath(); float x = r.X, y = r.Y, w = r.Width, h = r.Height;
+        if (!(w >= 0.01f && h >= 0.01f)) { p.AddRectangle(new RectangleF(x, y, Math.Max(w, 0.01f), Math.Max(h, 0.01f))); return p; } // an arc this small (or NaN) throws in GDI+: a dot instead
         if (shape == Shape.Decision) p.AddPolygon(new[] { new PointF(x + w / 2, y), new PointF(r.Right, y + h / 2), new PointF(x + w / 2, r.Bottom), new PointF(x, y + h / 2) });
         else if (shape == Shape.Data) p.AddPolygon(new[] { new PointF(x + w * .14f, y), new PointF(r.Right, y), new PointF(r.Right - w * .14f, r.Bottom), new PointF(x, r.Bottom) });
         else if (shape == Shape.Connector) p.AddEllipse(r);

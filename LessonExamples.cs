@@ -147,7 +147,7 @@ static class LessonExamples {
         if(numbers.ContainsKey(s))throw new FormatException(s+" bir sayı. Bu fonksiyon metin ister: \"metin\" ya da bir metin değişkeni yaz.");
         return s.Trim('"');
     }
-    static double Finite(double value){if(Double.IsNaN(value)||Double.IsInfinity(value))throw new FormatException("Bu sayı için işlem tanımlı değil.");return Arithmetic.R(value);} // 15 digits, as every number (Arithmetic.R)
+    static double Finite(double value){return Arithmetic.R(value);} // 15 digits, as every number (Arithmetic.R)
     static int Search(double[] items,double target,bool binary){
         if(!binary)return Array.IndexOf(items,target);
         for(int i=1;i<items.Length;i++)if(items[i-1]>items[i])throw new FormatException("İkili arama için liste küçükten büyüğe sıralanmalı.");

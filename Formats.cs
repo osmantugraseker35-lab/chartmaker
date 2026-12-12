@@ -626,7 +626,7 @@ static class Formats {
     // Text joins as the runner reads them (Engine.TextExpression): parts split at a top-level & (or at + when there is no &);
     // one part that is text makes the whole a text. Flowgorithm joins text only with &, and has no 'single quotes'.
     [ThreadStatic] static Func<string, bool> TextName; // a String variable or text array element of the file being written (FprgDocument)
-    static readonly Regex TextCallRx = new Regex(@"^(?:tostring|char|tochar)\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    static readonly Regex TextCallRx = new Regex(@"^(?:tostring|char|tochar|tofixed)\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     static int Closing(string s, int open) {
         int d = 0; char q = '\0';
         for (int i = open; i < s.Length; i++) { char c = s[i]; if ((c == '"' || c == '\'') && (q == '\0' || q == c)) { q = q == '\0' ? c : '\0'; continue; } if (q != '\0') continue; if (c == '(' || c == '[') d++; else if ((c == ')' || c == ']') && --d == 0) return i; }
@@ -690,6 +690,20 @@ static class Formats {
         for (int k = 0; k < segs.Count; k++) { if (k > 0) sb.Append(ops[k - 1]); sb.Append(ConcatPart(segs[k])); }
         return sb.ToString();
     }
+    // every call in an arithmetic expression gets its arguments' joins written with &
+    static string ConcatCalls(string s) {
+        var sb = new StringBuilder(); char q = '\0';
+        for (int i = 0; i < s.Length; i++) {
+            char c = s[i];
+            if ((c == '"' || c == '\'') && (q == '\0' || q == c)) { q = q == '\0' ? c : '\0'; sb.Append(c); continue; }
+            if (q == '\0' && (char.IsLetter(c) || c == '_') && (i == 0 || !(char.IsLetterOrDigit(s[i - 1]) || s[i - 1] == '_'))) {
+                var m = Regex.Match(s.Substring(i), @"^[\p{L}_][\p{L}\p{Nd}_]*\s*\(");
+                if (m.Success) { int close = Closing(s, i + m.Length - 1); if (close > 0) { sb.Append(ConcatPart(s.Substring(i, close - i + 1))); i = close; continue; } }
+            }
+            sb.Append(c);
+        }
+        return sb.ToString();
+    }
     static string ConcatPart(string seg) {
         string lead = Regex.Match(seg, @"^[\s!]*").Value; string rest = seg.Substring(lead.Length);
         string trail = Regex.Match(rest, @"\s*$").Value; string core = rest.Substring(0, rest.Length - trail.Length);
@@ -698,7 +712,7 @@ static class Formats {
         if (parts.Count < 2) {
             // len(s + "x"): a join inside a call's arguments is a Flowgorithm & too
             var call = Regex.Match(core, @"^[\p{L}_][\p{L}\p{Nd}_]*\s*\(");
-            if (!call.Success || Closing(core, call.Length - 1) != core.Length - 1) return seg;
+            if (!call.Success || Closing(core, call.Length - 1) != core.Length - 1) return lead + ConcatCalls(core) + trail; // len("42" + s) - 1
             var args = new List<string>(); var a = new StringBuilder(); char q = '\0'; int lv = 0; string inner = core.Substring(call.Length, core.Length - call.Length - 1);
             foreach (char c in inner) {
                 if ((c == '"' || c == '\'') && (q == '\0' || q == c)) q = q == '\0' ? c : '\0';
@@ -1515,7 +1529,9 @@ static class Formats {
                             if (string.CompareOrdinal(s, d0, "Abs(", 0, 4) == 0) { d1 = GroupEnd(s, d0 + 3); if (d1 > 0) divisor = Inner(s.Substring(d0 + 3, d1 - d0 - 3)); }
                             else { d1 = d0; while (d1 < s.Length && (char.IsDigit(s[d1]) || s[d1] == '.')) d1++; if (d1 > d0) divisor = s.Substring(d0, d1 - d0); }
                             if (divisor != null && string.CompareOrdinal(s, d1, "))", 0, 2) == 0) {
-                                call = CollapseOwn(Inner(a), false) + s.Substring(op, d0 - op) + CollapseOwn(divisor, false); len = d1 + 2 - i;
+                                // n % (m - 3): the divisor and dividend keep their brackets, and the whole stays one term in 2 * ...
+                                Func<string, string> grp = t => Regex.IsMatch(t.Trim(), @"^(?:[\p{L}_][\p{L}\p{Nd}_]*|\d+(?:\.\d+)?)$") ? t.Trim() : "(" + t.Trim() + ")";
+                                call = "(" + grp(CollapseOwn(Inner(a), false)) + " % " + grp(CollapseOwn(divisor, false)) + ")"; len = d1 + 2 - i;
                             }
                         }
                     }
@@ -1550,11 +1566,18 @@ static class Formats {
     }
     static string FromFlowOutput(string expr) {
         var parts = SplitConcat(expr ?? "").Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+        for (int k = 0; k < parts.Count; k++) { // ("a" & 1) & "b", as the writer brackets a mixed join
+            string p = parts[k];
+            if (p.Length >= 2 && p[0] == '(' && Closing(p, 0) == p.Length - 1) { var inner = SplitConcat(p.Substring(1, p.Length - 2)).Select(x => x.Trim()).Where(x => x.Length > 0).ToList(); if (inner.Count > 1) { parts.RemoveAt(k); parts.InsertRange(k, inner); k--; } }
+        }
         Func<bool, string> build = escapeOperators => {
             var sb = new StringBuilder();
             foreach (var p in parts) {
                 if (p.Length >= 2 && p[0] == '"' && p[p.Length - 1] == '"') {
-                    string lit = p.Substring(1, p.Length - 2).Replace("{", "\\{").Replace("}", "\\}");
+                    string raw = p.Substring(1, p.Length - 2);
+                    // " 5" at either end: the shape's text would lose the space, {" 5"} keeps it
+                    if (raw.IndexOfAny(new[] { '{', '}' }) < 0 && ((p == parts[0] && raw.Length > raw.TrimStart().Length) || (p == parts[parts.Count - 1] && raw.Length > raw.TrimEnd().Length))) { sb.Append("{" + p + "}"); continue; }
+                    string lit = raw.Replace("{", "\\{").Replace("}", "\\}");
                     sb.Append(escapeOperators ? Regex.Replace(lit, @"[-+*/%^]", "\\$0") : lit);
                 }
                 else sb.Append('{').Append(FromFlowExpr(p)).Append('}');
@@ -1566,9 +1589,21 @@ static class Formats {
         string text = build(false), head, calc;
         return Engine.SplitCalculation(text, p => false, out head, out calc) ? build(true) : text;
     }
+    // "Total: " + total (older Flowgorithm) joins; Len("abc") + 1 adds: only a quoted operand of a top-level + makes it a join
+    static bool PlusLiteral(string s) {
+        var cur = new StringBuilder(); bool q = false; int depth = 0; var ops = new List<string>();
+        foreach (char ch in s) {
+            if (ch == '"') q = !q;
+            if (!q && (ch == '(' || ch == '[')) depth++; if (!q && (ch == ')' || ch == ']')) depth--;
+            if (!q && depth == 0 && ch == '+') { ops.Add(cur.ToString().Trim()); cur.Length = 0; continue; }
+            cur.Append(ch);
+        }
+        ops.Add(cur.ToString().Trim());
+        return ops.Count > 1 && ops.Any(o => o.Length >= 2 && o[0] == '"' && o[o.Length - 1] == '"');
+    }
     static List<string> SplitConcat(string s) {
         var list = new List<string>(); var cur = new StringBuilder(); bool q = false; int depth = 0;
-        bool plusJoins = s.IndexOf('"') >= 0 && s.IndexOf('&') < 0; // with & present, + is arithmetic // Flowgorithm also joins text with + ("Total: " + total)
+        bool plusJoins = s.IndexOf('&') < 0 && PlusLiteral(s); // with & present, + is arithmetic // Flowgorithm also joins text with + ("Total: " + total)
         for (int i = 0; i < s.Length; i++) {
             char ch = s[i];
             if (ch == '"') q = !q;
